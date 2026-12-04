@@ -154,3 +154,81 @@ ipcMain.on('studio-win', (e, action) => {
   else if (action === 'max') { if (w.isMaximized()) w.unmaximize(); else w.maximize(); }
   else if (action === 'close') w.close();
 });
+
+// any window.open('/studio') from any page opens the frameless studio window instead of Electron's framed default
+app.on('web-contents-created', (_, wc) => {
+  wc.setWindowOpenHandler(({ url }) => {
+    if (/\/studio(\/|\?|#|$)/.test(url)) openStudio();
+    return { action: 'deny' };
+  });
+});
+
+function createWindow() {
+  const iconPath = join(here, 'public', 'GC_logo.svg');
+  win = new BrowserWindow({
+    title: 'GymCare',
+    icon: iconPath,
+    width: 1040,
+    height: 679,
+    useContentSize: true,
+    frame: false,
+    transparent: true,
+    hasShadow: false,
+    backgroundColor: '#00000000',
+    show: false,
+    webPreferences: {
+      nodeIntegration: true,
+      contextIsolation: false
+    }
+  });
+
+  win.once('ready-to-show', () => {
+    win.show();
+    win.focus();
+    win.webContents.send('win-show');
+  });
+
+  win.loadURL('http://127.0.0.1:' + PORT);
+
+  win.webContents.on('render-process-gone', (event, details) => {
+    console.error('Renderer process gone:', details);
+    if (details.reason !== 'clean-exit' && !quitting) {
+      setTimeout(() => {
+        if (win && !win.isDestroyed()) win.reload();
+      }, 1000);
+    }
+  });
+
+  win.webContents.on('did-fail-load', (event, errorCode) => {
+    if (errorCode === -102 || errorCode === -105 || errorCode === -106) {
+      setTimeout(() => {
+        if (!win.isDestroyed()) win.loadURL('http://127.0.0.1:' + PORT);
+      }, 500);
+    }
+  });
+
+  // Closing asks the page first ("save this session to a profile?"); the page answers with 'save-done'
+  let closing = false;
+  win.on('close', e => {
+    if (closing || !win.webContents || win.webContents.isDestroyed() || win.webContents.isLoading() || win.webContents.isCrashed()) return;
+    e.preventDefault();
+    try {
+      win.webContents.send('ask-save');
+    } catch {
+      closing = true;
+      if (!win.isDestroyed()) win.close();
+    }
+  });
+  ipcMain.on('save-done', () => {
+    closing = true;
+    if (studioWin && !studioWin.isDestroyed()) studioWin.close();
+    if (win && !win.isDestroyed()) win.close();
+  });
+
+  ipcMain.on('win-min', () => win.minimize());
+  ipcMain.on('win-max', () => {
+    if (win.isMaximized()) win.unmaximize();
+    else win.maximize();
+  });
+  ipcMain.on('win-close', () => win.close());
+}
