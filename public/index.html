@@ -7982,3 +7982,801 @@
         }
       }
 
+      function mdCommit() {
+        if (mdMute) return;
+        const i = mdIdx();
+        mdSelect(i);
+        mdWheel.setAttribute('aria-valuenow', i);
+        if (model) mdWheel.setAttribute('aria-valuetext', model.name + (model.label ? ' (' + model.label + ')' : ''));
+      }
+
+      function buildModelWheel() {
+        const l = document.createElement('div');
+        l.className = 'wl';
+        MODELS.forEach((m, i) => {
+          const d = document.createElement('div');
+          d.className = 'wi';
+          d.dataset.i = i;
+          d.setAttribute('role', 'option');
+          d.setAttribute('aria-selected', m === model ? 'true' : 'false');
+          if (m.name || m.label) {
+            d.title = m.name + (m.label ? ` (${m.label})` : '');
+          }
+          const nameEl = document.createElement('div');
+          nameEl.className = 'md-name';
+          nameEl.textContent = m.name;
+          d.append(nameEl);
+          if (m.label) {
+            const tagEl = document.createElement('div');
+            tagEl.className = 'md-tag';
+            tagEl.textContent = m.label;
+            d.append(tagEl);
+          }
+          l.append(d);
+        });
+        mdWheel.replaceChildren(l);
+        mdEls = [...l.children];
+        mdLo = 0; mdHi = -1;
+        mdWheel.setAttribute('aria-valuemin', 0);
+        mdWheel.setAttribute('aria-valuemax', Math.max(0, MODELS.length - 1));
+      }
+
+      function openMd() {
+        if (box.classList.contains('open')) return;
+        const wrap = $('mdWrap');
+        // Lock wrap width to prevent scroller from moving side by side
+        wrap.style.width = wrap.offsetWidth + 'px';
+
+        const curIdx = Math.max(0, MODELS.findIndex(m => m.id === (model && model.id)));
+        mdMute = true;
+        // Keep scroll-snap disabled while box animates height so browser does not shift scrollTop
+        mdWheel.style.scrollSnapType = 'none';
+        mdWheel.scrollTop = curIdx * M_ROW;
+
+        box.classList.add('open');
+        box.setAttribute('aria-expanded', 'true');
+        mdPaint();
+
+        const syncScroll = () => {
+          mdWheel.scrollTop = curIdx * M_ROW;
+          mdPaint();
+        };
+        requestAnimationFrame(syncScroll);
+        setTimeout(syncScroll, 80);
+        setTimeout(syncScroll, 180);
+        setTimeout(() => {
+          syncScroll();
+          if (box.classList.contains('open')) {
+            mdWheel.style.scrollSnapType = 'y mandatory';
+            mdMute = false;
+            mdWheel.focus();
+          }
+        }, 280);
+      }
+
+      function closeMd(chosenIdx) {
+        if (!box.classList.contains('open')) return;
+        mdMute = true;
+        mdWheel.style.scrollSnapType = 'none';
+
+        const finalIdx = (typeof chosenIdx === 'number' && !isNaN(chosenIdx) && MODELS[chosenIdx])
+          ? chosenIdx
+          : mdIdx();
+
+        const m = MODELS[finalIdx];
+        if (m) {
+          model = m;
+          $('mdName').textContent = m.name;
+          if (typeof syncThink === 'function') syncThink();
+          mdEls.forEach((el, k) => el.setAttribute('aria-selected', k === finalIdx ? 'true' : 'false'));
+          if (m.name && typeof JSONH !== 'undefined') {
+            fetch('/api/session/model', { method: 'POST', headers: JSONH, body: JSON.stringify({ model: m.name }) }).catch(() => { });
+          }
+        }
+
+        const wrap = $('mdWrap');
+        const oldW = wrap.offsetWidth;
+
+        // Now update ghost to the newly selected model so wrap can transition cleanly to its new width
+        if ($('mdGhostName')) $('mdGhostName').textContent = model.name;
+
+        box.classList.remove('open');
+        box.setAttribute('aria-expanded', 'false');
+
+        // Transition width smoothly to fit the new model's full name
+        wrap.style.width = 'auto';
+        const newW = wrap.offsetWidth;
+        wrap.style.width = oldW + 'px';
+        wrap.offsetHeight; // trigger reflow
+        wrap.style.width = newW + 'px';
+
+        setTimeout(() => {
+          if (!box.classList.contains('open')) {
+            wrap.style.width = '';
+            mdMute = false;
+          }
+        }, 280);
+
+        if (typeof syncThink === 'function') syncThink();
+      }
+
+      buildModelWheel();
+      $('mdName').textContent = model.name;
+      if ($('mdGhostName')) $('mdGhostName').textContent = model.name;
+
+      window.setModels = names => {
+        MODELS = names.map(n => typeof n === 'string'
+          ? { id: n, name: n, label: '' }
+          : {
+            id: n.name,
+            name: n.name,
+            caps: n.caps || [],
+            label: [n.size, ...(n.caps || []).filter(c => c !== 'completion')].filter(Boolean).join(' \u00b7 ') || 'text'
+          }
+        );
+        if (!MODELS.length) MODELS = [{ id: '', name: 'no models', label: '' }];
+        const prevId = model && model.id;
+        model = MODELS.find(m => m.id === prevId) || MODELS.find(m => !/0\.8b/i.test(m.id)) || MODELS[0];
+        if (!box.classList.contains('open')) {
+          $('mdName').textContent = model.name;
+          if ($('mdGhostName')) $('mdGhostName').textContent = model.name;
+        }
+        buildModelWheel();
+        if (typeof syncThink === 'function') syncThink();
+      };
+
+      mdWheel.addEventListener('scroll', () => {
+        if (!mdRaf) mdRaf = requestAnimationFrame(() => {
+          mdRaf = 0;
+          mdPaint();
+          mdCommit();
+        });
+      }, { passive: true });
+
+      let mdPointer = null;
+      let wasDragging = false;
+
+      function selectAndCommitModel(idx) {
+        if (isNaN(idx) || !MODELS[idx]) return;
+        const currentMiddle = mdIdx();
+        if (idx === currentMiddle) {
+          closeMd(idx);
+        } else {
+          mdMute = true;
+          mdSelect(idx);
+          mdGo(idx, true);
+          setTimeout(() => {
+            closeMd(idx);
+          }, 180);
+        }
+      }
+
+      function getClickedModelIndex(target, clientY) {
+        let itemEl = target && target.closest && target.closest('.wi');
+        let idx = itemEl ? +itemEl.dataset.i : NaN;
+        if (isNaN(idx) || !MODELS[idx]) {
+          const scale = window.getStageK ? window.getStageK() : 1;
+          const rect = mdWheel.getBoundingClientRect();
+          const localY = (clientY - rect.top) / scale;
+          const contentY = mdWheel.scrollTop + localY;
+          idx = Math.max(0, Math.min(MODELS.length - 1, Math.floor((contentY - 30) / M_ROW)));
+        }
+        return idx;
+      }
+
+      mdWheel.addEventListener('pointerdown', e => {
+        if (e.button !== 0 && e.button !== undefined) return;
+        const scale = window.getStageK ? window.getStageK() : 1;
+        mdPointer = {
+          startX: e.clientX,
+          startY: e.clientY,
+          startScrollTop: mdWheel.scrollTop,
+          lastY: e.clientY,
+          lastTime: performance.now(),
+          velocity: 0,
+          isDragging: false,
+          pointerId: e.pointerId,
+          target: e.target,
+          scale
+        };
+      });
+
+      mdWheel.addEventListener('pointermove', e => {
+        if (!mdPointer) return;
+        const dy = (e.clientY - mdPointer.startY) / mdPointer.scale;
+        const dx = (e.clientX - mdPointer.startX) / mdPointer.scale;
+        if (!mdPointer.isDragging && (Math.abs(dy) > 10 || Math.abs(dx) > 10)) {
+          mdPointer.isDragging = true;
+          try { mdWheel.setPointerCapture(mdPointer.pointerId); } catch (_) { }
+          mdWheel.style.scrollSnapType = 'none';
+        }
+        if (mdPointer.isDragging) {
+          mdWheel.scrollTop = mdPointer.startScrollTop - dy;
+          const now = performance.now();
+          const dt = Math.max(1, now - mdPointer.lastTime);
+          mdPointer.velocity = ((mdPointer.lastY - e.clientY) / mdPointer.scale) / dt;
+          mdPointer.lastY = e.clientY;
+          mdPointer.lastTime = now;
+        }
+      });
+
+      const onPointerUp = e => {
+        if (!mdPointer) return;
+        const p = mdPointer;
+        mdPointer = null;
+
+        if (p.isDragging) {
+          wasDragging = true;
+          setTimeout(() => { wasDragging = false; }, 160);
+          mdWheel.style.scrollSnapType = 'y mandatory';
+          const targetIdx = Math.max(0, Math.min(MODELS.length - 1, Math.round((mdWheel.scrollTop + p.velocity * 160) / M_ROW)));
+          mdGo(targetIdx, true);
+          try { mdWheel.releasePointerCapture(p.pointerId); } catch (_) { }
+          return;
+        }
+
+        // Tap/click detected via pointerup
+        const idx = getClickedModelIndex(p.target || e.target, e.clientY);
+        if (!isNaN(idx) && MODELS[idx]) {
+          wasDragging = true;
+          setTimeout(() => { wasDragging = false; }, 160);
+          selectAndCommitModel(idx);
+        }
+      };
+
+      mdWheel.addEventListener('pointerup', onPointerUp);
+      mdWheel.addEventListener('pointercancel', () => { mdPointer = null; });
+
+      // First-class click listener for mouse and touch
+      mdWheel.addEventListener('click', e => {
+        e.stopPropagation();
+        if (wasDragging) {
+          wasDragging = false;
+          return;
+        }
+        const idx = getClickedModelIndex(e.target, e.clientY);
+        if (!isNaN(idx) && MODELS[idx]) {
+          selectAndCommitModel(idx);
+        }
+      });
+
+      mdWheel.addEventListener('keydown', e => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          closeMd(mdIdx());
+          return;
+        }
+        const step = { ArrowUp: -1, ArrowDown: 1, PageUp: -5, PageDown: 5, Home: -1e9, End: 1e9 }[e.key];
+        if (step === undefined) return;
+        e.preventDefault();
+        const nextIdx = Math.max(0, Math.min(MODELS.length - 1, mdIdx() + step));
+        mdSelect(nextIdx);
+        mdGo(nextIdx, true);
+      });
+
+      box.addEventListener('click', e => {
+        if (!box.classList.contains('open')) {
+          e.stopPropagation();
+          openMd();
+        }
+      });
+      head.addEventListener('click', e => {
+        e.stopPropagation();
+        box.classList.contains('open') ? closeMd() : openMd();
+      });
+      document.addEventListener('click', e => {
+        if (!e.target.closest('#mdWrap') && box.classList.contains('open')) closeMd();
+      });
+      addEventListener('keydown', e => {
+        if (e.key === 'Escape' && box.classList.contains('open')) {
+          e.stopImmediatePropagation();
+          closeMd();
+        }
+      }, true);
+
+      // clicking anywhere on the prompt shell (outside the buttons) focuses the text
+      $('prompt').addEventListener('pointerdown', e => { if (!e.target.closest('button, #mdWrap, textarea, #chatLog')) { e.preventDefault(); $('pText').focus(); } });
+      const log = $('chatLog'), P = $('prompt'); let busy = false;
+
+      // Expandable type box: 38px base (1 line) up to 118px (5 sentences / lines), then scrolls
+      const BASE_PTEXT_H = 38;
+      const MAX_PTEXT_H = 118;
+
+      function updatePTextHeight(forceMinimize = false) {
+        const t = $('pText');
+        if (!t || !P) return;
+        if (forceMinimize || !P.classList.contains('open') || !t.value || !t.value.trim()) {
+          P.style.setProperty('--ptext-h', BASE_PTEXT_H + 'px');
+          P.style.setProperty('--ptext-extra', '0px');
+          t.style.overflowY = 'hidden';
+          return;
+        }
+        t.style.height = BASE_PTEXT_H + 'px';
+        const sh = t.scrollHeight;
+        t.style.height = '';
+        const targetH = Math.min(Math.max(BASE_PTEXT_H, sh), MAX_PTEXT_H);
+        const extra = Math.max(0, targetH - BASE_PTEXT_H);
+        P.style.setProperty('--ptext-h', targetH + 'px');
+        P.style.setProperty('--ptext-extra', extra + 'px');
+        t.style.overflowY = sh > MAX_PTEXT_H ? 'auto' : 'hidden';
+      }
+
+      $('pText').addEventListener('input', () => updatePTextHeight());
+
+      const openChat = o => {
+        P.classList.toggle('open', o);
+        $('ui3').classList.toggle('chatting', o);
+        $('pExpand').setAttribute('aria-label', o ? 'Collapse chat' : 'Expand chat');
+        updatePTextHeight(!o);
+      };
+      window.openChat = openChat;
+
+      // ---- Real drag-to-expand/collapse bottom sheet ----
+      (() => {
+        const handle = $('pExpand');
+        const k = () => window.getStageK ? window.getStageK() : 1;
+
+        // Closed state geometry (layout px, unscaled)
+        const CLOSED = { top: 452, height: 118, left: 150, width: 745, br: 44 };
+        // Open state geometry
+        const OPEN = { top: 90, height: 498, left: 102, width: 837, br: 113 };
+
+        let drag = null;
+
+        function lerp(a, b, t) { return a + (b - a) * t; }
+
+        function applyProgress(t) {
+          // t = 0 closed, 1 open — clamp with rubber-band outside [0,1]
+          const rubber = v => v < 0 ? v * 0.25 : v > 1 ? 1 + (v - 1) * 0.25 : v;
+          const r = rubber(t);
+          P.style.top = lerp(CLOSED.top, OPEN.top, r) + 'px';
+          P.style.height = lerp(CLOSED.height, OPEN.height, r) + 'px';
+          P.style.left = lerp(CLOSED.left, OPEN.left, r) + 'px';
+          P.style.width = lerp(CLOSED.width, OPEN.width, r) + 'px';
+          P.style.borderRadius = lerp(CLOSED.br, OPEN.br, r) + 'px';
+        }
+
+        function snapTo(open) {
+          // Remove inline styles, let CSS take over with transition
+          P.classList.remove('dragging');
+          P.style.top = P.style.height = P.style.left = P.style.width = P.style.borderRadius = '';
+          openChat(open);
+        }
+
+        handle.addEventListener('pointerdown', e => {
+          if (e.button !== 0 && e.button !== undefined) return;
+          e.preventDefault();
+          handle.setPointerCapture(e.pointerId);
+
+          const isOpen = P.classList.contains('open');
+          drag = {
+            startY: e.clientY,
+            isOpen,
+            progress: isOpen ? 1 : 0,
+            lastY: e.clientY,
+            lastT: performance.now(),
+            vel: 0
+          };
+
+          // Freeze CSS transitions — panel will follow pointer directly
+          P.classList.add('dragging');
+          $('ui3').classList.add('chatting');
+          // Ensure inline style matches current state so there's no jump
+          applyProgress(drag.progress);
+        });
+
+        handle.addEventListener('pointermove', e => {
+          if (!drag) return;
+          // dy in layout pixels (unscaled)
+          const dy = (e.clientY - drag.startY) / k();
+          // Dragging up = negative dy = increase progress toward open
+          const totalRange = CLOSED.top - OPEN.top; // px panel travels
+          drag.progress = drag.isOpen ? 1 - dy / totalRange : -dy / totalRange;
+          applyProgress(drag.progress);
+          const isO = P.classList.contains('open'), wantO = drag.progress > (isO ? 0.3 : 0.55);
+          if (wantO !== isO) { P.classList.toggle('open', wantO); updatePTextHeight(!wantO); }
+
+          const now = performance.now();
+          drag.vel = (e.clientY - drag.lastY) / Math.max(1, now - drag.lastT) / k();
+          drag.lastY = e.clientY;
+          drag.lastT = now;
+        });
+
+        handle.addEventListener('pointerup', e => {
+          if (!drag) return;
+          const p = drag.progress;
+          const vel = drag.vel; // px/ms in layout space, positive = downward
+          const moved = Math.abs(e.clientY - drag.startY) > 5;
+          const wasOpen = drag.isOpen;
+          drag = null;
+
+          // If tapped without dragging, toggle open/close
+          if (!moved) {
+            snapTo(!wasOpen);
+          } else if (vel < -0.4) {
+            snapTo(true);
+          } else if (vel > 0.4) {
+            snapTo(false);
+          } else {
+            snapTo(p > 0.45);
+          }
+        });
+
+        handle.addEventListener('pointercancel', () => {
+          if (!drag) return;
+          const wasOpen = drag.isOpen;
+          drag = null;
+          snapTo(wasOpen);
+        });
+      })();
+
+      $('pClose').addEventListener('click', e => { e.stopPropagation(); openChat(false); });
+      // Close expanded chat when pressing Escape
+      addEventListener('keydown', e => {
+        if (e.key === 'Escape' && P.classList.contains('open')) {
+          openChat(false);
+        }
+      });
+      // ---------- tiny markdown renderer: headings, bold/italic, lists, tables, code. All HTML is escaped first ----------
+      const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const inl = s => {
+        const codes = [];
+        s = s.replace(/`([^`]+)`/g, (_, c) => '\u0000' + (codes.push(c) - 1) + '\u0000');
+        s = esc(s)
+          .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+          .replace(/__(.+?)__/g, '<strong>$1</strong>')
+          .replace(/(^|[^*\w])\*(?![\s*])([^*\n]+?)\*(?![*\w])/g, '$1<em>$2</em>')
+          .replace(/(^|[^_\w])_(?![\s_])([^_\n]+?)_(?![_\w])/g, '$1<em>$2</em>');
+        return s.replace(/\u0000(\d+)\u0000/g, (_, n) => '<code>' + esc(codes[n]) + '</code>');
+      };
+      const cells = l => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+      const SEP = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+      const LI = /^(\s*)([*+\-\u2022]|\d+[.)])\s+(.*)$/;
+      const HR = /^\s*([-*_])(\s*\1){2,}\s*$/;
+      const isBlock = (ls, i) => /^```/.test(ls[i]) || /^#{1,6}\s/.test(ls[i]) || HR.test(ls[i]) || LI.test(ls[i]) || (ls[i].includes('|') && ls[i + 1] !== undefined && SEP.test(ls[i + 1]));
+      function md(src) {
+        const ls = src.replace(/\r/g, '').split('\n'); let o = '', i = 0, m;
+        while (i < ls.length) {
+          const l = ls[i];
+          if (!l.trim()) { i++; continue; }
+          if (/^```/.test(l)) { const c = []; i++; while (i < ls.length && !/^```/.test(ls[i])) c.push(ls[i++]); i++; o += '<pre><code>' + esc(c.join('\n')) + '</code></pre>'; continue; }
+          if ((m = l.match(/^(#{1,6})\s+(.*)$/))) { const n = Math.min(m[1].length + 2, 6); o += '<h' + n + '>' + inl(m[2]) + '</h' + n + '>'; i++; continue; }
+          if (HR.test(l)) { o += '<hr>'; i++; continue; }
+          if (l.includes('|') && ls[i + 1] !== undefined && SEP.test(ls[i + 1])) {
+            const head = cells(l), al = cells(ls[i + 1]).map(c => /^:-+:$/.test(c) ? 'center' : /-:$/.test(c) ? 'right' : '');
+            const cell = (t, c, k) => '<' + t + (al[k] ? ' style="text-align:' + al[k] + '"' : '') + '>' + inl(c) + '</' + t + '>';
+            i += 2; let b = '';
+            while (i < ls.length && ls[i].trim() && ls[i].includes('|')) { b += '<tr>' + cells(ls[i]).map((c, k) => cell('td', c, k)).join('') + '</tr>'; i++; }
+            o += '<div class="tw"><table><thead><tr>' + head.map((c, k) => cell('th', c, k)).join('') + '</tr></thead><tbody>' + b + '</tbody></table></div>';
+            continue;
+          }
+          if (LI.test(l)) {
+            const st = [];
+            while (i < ls.length) {
+              const mm = ls[i].match(LI);
+              if (!mm) { if (!ls[i].trim() && i + 1 < ls.length && LI.test(ls[i + 1])) { i++; continue; } break; }
+              const ind = mm[1].replace(/\t/g, '    ').length, tag = /\d/.test(mm[2]) ? 'ol' : 'ul';
+              while (st.length && ind < st[st.length - 1].ind) o += '</li></' + st.pop().tag + '>';
+              if (!st.length || ind > st[st.length - 1].ind) { o += '<' + tag + (tag === 'ol' && parseInt(mm[2]) !== 1 ? ' start="' + parseInt(mm[2]) + '"' : '') + '>'; st.push({ ind, tag }); }
+              else o += '</li>';
+              o += '<li>' + inl(mm[3]); i++;
+            }
+            while (st.length) o += '</li></' + st.pop().tag + '>';
+            continue;
+          }
+          const p = [];
+          while (i < ls.length && ls[i].trim() && !(p.length && isBlock(ls, i))) p.push(inl(ls[i++]));
+          o += '<p>' + p.join('<br>') + '</p>';
+        }
+        return o;
+      }
+      const setAI = (d, t) => { d.raw = t; d.innerHTML = md(t); };
+
+      // message rows: user bubble right (edit + copy under it), AI left (copy under it)
+      const ICON = {
+        copy: '<svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="3"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>',
+        edit: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg>',
+        ok: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7"/></svg>',
+        speak: '<svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>',
+        stop: '<svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>'
+      };
+      // small icon by file type (shared by the compose chips and the chat bubbles)
+      const FIP = {
+        doc: '<path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/><path d="M9.5 12h5M9.5 15.5h5"/>',
+        md: '<path d="M4 17V8l3.5 4.5L11 8v9"/><path d="M16 8v8"/><path d="M13.5 13.5 16 16l2.5-2.5"/>',
+        table: '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 10h16M4 14.5h16M10 5v14"/>',
+        json: '<path d="M9 4c-2 0-3 1-3 3v2c0 1-1 2-2 3 1 1 2 2 2 3v2c0 2 1 3 3 3"/><path d="M15 4c2 0 3 1 3 3v2c0 1 1 2 2 3-1 1-2 2-2 3v2c0 2-1 3-3 3"/>',
+        code: '<path d="M8 8l-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14"/>',
+        log: '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M7.5 10l3 2-3 2M12.5 15h4"/>',
+        image: '<rect x="4" y="5" width="16" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M5 17l4.5-4.5 3 3 2.5-2.5L20 17"/>',
+        audio: '<path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/>',
+        file: '<path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/>'
+      };
+      const FIX = { csv: 'table', tsv: 'table', json: 'json', md: 'md', markdown: 'md', log: 'log', txt: 'doc', xml: 'code', html: 'code', css: 'code', js: 'code', ts: 'code', py: 'code', sql: 'code', sh: 'code', yml: 'code', yaml: 'code', toml: 'code', ini: 'code' };
+      const fileType = (name, kind) => kind === 'image' ? 'image' : (kind === 'audio' || /^voice \d/.test(name)) ? 'audio' : /\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(name) ? 'image' : /\.(mp3|wav|m4a|ogg|webm|flac)$/i.test(name) ? 'audio' : FIX[(name.split('.').pop() || '').toLowerCase()] || (/\./.test(name) ? 'file' : 'doc');
+      const fileIcon = (name, kind) => { const t = fileType(name, kind), e = mk('fico'); e.dataset.t = t === 'md' ? 'doc' : t; e.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + FIP[t] + '</svg>'; return e; };
+      const ATT_RE = /\n?\[attached: ([^\]]+)\]\s*$/;
+      const abtn = (icon, label, fn) => { const b = mk('abtn', undefined, 'button'); b.type = 'button'; b.title = label; b.setAttribute('aria-label', label); b.innerHTML = icon; b.onclick = e => { e.stopPropagation(); fn(b); }; return b; };
+      const copyText = async t => {
+        try { await navigator.clipboard.writeText(t); }
+        catch { const a = document.createElement('textarea'); a.value = t; a.style.cssText = 'position:fixed;opacity:0'; document.body.append(a); a.select(); document.execCommand('copy'); a.remove(); }
+      };
+      let currentTtsAudio = null, currentTtsBtn = null;
+      const playSpeech = async (text, btn) => {
+        if (currentTtsAudio) {
+          currentTtsAudio.pause();
+          currentTtsAudio = null;
+          if (currentTtsBtn) currentTtsBtn.innerHTML = ICON.speak;
+          if (btn === currentTtsBtn) return;
+        }
+        if (!text || !text.trim()) return;
+        const clean = text.replace(/<think>[\s\S]*?<\/think>/g, '').replace(/[*_#`[\]()]/g, ' ').replace(/\s+/g, ' ').trim();
+        if (!clean) return;
+        const origIcon = btn ? btn.innerHTML : '';
+        if (btn) {
+          btn.innerHTML = '<span style="display:inline-block;width:12px;height:12px;border:2px solid #fff;border-top-color:transparent;border-radius:50%;animation:spin .6s linear infinite"></span>';
+        }
+        try {
+          const res = await fetch('/api/tts', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              text: clean.slice(0, 800),
+              voice: window.getSettings ? window.getSettings().voice : 'af_sarah'
+            })
+          });
+          const data = await res.json();
+          if (data && data.audio) {
+            const a = new Audio('data:audio/wav;base64,' + data.audio);
+            currentTtsAudio = a;
+            currentTtsBtn = btn;
+            if (btn) btn.innerHTML = ICON.stop;
+            a.onended = () => { currentTtsAudio = null; if (btn) btn.innerHTML = ICON.speak; };
+            a.onerror = () => { currentTtsAudio = null; if (btn) btn.innerHTML = ICON.speak; };
+            await a.play();
+          } else {
+            if (btn) btn.innerHTML = origIcon;
+          }
+        } catch {
+          if (btn) btn.innerHTML = origIcon;
+        }
+      };
+      let lastMsgDateKey = null;
+      function checkDateDivider(d) {
+        if (!d || isNaN(d.getTime())) return;
+        const p2 = n => String(n).padStart(2, '0');
+        const dKey = d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
+        if (dKey !== lastMsgDateKey) {
+          lastMsgDateKey = dKey;
+          const today = window.clockDate ? clockDate() : (new Date().getFullYear() + '-' + p2(new Date().getMonth() + 1) + '-' + p2(new Date().getDate()));
+          let label = '';
+          if (dKey === today) {
+            label = 'Today';
+          } else {
+            const [y, m, day] = dKey.split('-').map(Number);
+            const curD = new Date(y, m - 1, day);
+            const [ty, tm, tday] = today.split('-').map(Number);
+            const todD = new Date(ty, tm - 1, tday);
+            const diffDays = Math.round((curD - todD) / 86400000);
+            if (diffDays === -1) label = 'Yesterday';
+            else if (diffDays === 1) label = 'Tomorrow';
+            else {
+              label = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }).format(d);
+            }
+          }
+          const pill = mk('chat-date-pill', label);
+          log.append(pill);
+        }
+      }
+
+      const add = (cls, text, ts) => {
+        let msgDate;
+        if (ts) {
+          msgDate = new Date(ts);
+          if (isNaN(msgDate.getTime())) msgDate = window.clockNow ? new Date(clockNow().iso) : new Date();
+        } else {
+          msgDate = window.clockNow ? new Date(clockNow().iso) : new Date();
+        }
+        checkDateDivider(msgDate);
+
+        let names = [];
+        if (cls === 'u') { const m = ATT_RE.exec(text || ''); if (m) { names = m[1].split(/,\s*/).filter(Boolean); text = text.slice(0, m.index); } }   // "[attached: a, b]" becomes file chips with type icons
+        const row = mk('row ' + cls), d = mk('msg ' + cls, cls === 'u' ? text : undefined), acts = mk('acts');
+        if (names.length) { const fr = mk('ffiles'); names.forEach(n => { const c = mk('fchip'); c.title = n; c.append(fileIcon(n), mk('', n, 'span')); fr.append(c); }); row.append(fr); if (!text.trim()) d.style.display = 'none'; }
+        if (cls === 'a') setAI(d, text || '');
+
+        const pad2 = n => String(n).padStart(2, '0');
+        const timeStr = pad2(msgDate.getHours()) + ':' + pad2(msgDate.getMinutes());
+        const fullTimeTitle = new Intl.DateTimeFormat('en-GB', {
+          weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'
+        }).format(msgDate);
+        const timeEl = mk('msg-time', timeStr, 'span');
+        timeEl.title = fullTimeTitle;
+
+        if (cls === 'u') acts.append(timeEl);
+        if (cls === 'u') acts.append(abtn(ICON.edit, 'Edit', () => { const t = $('pText'); t.value = d.textContent; updatePTextHeight(); t.focus(); t.setSelectionRange(t.value.length, t.value.length); }));
+        if (cls === 'a') acts.append(timeEl);
+        if (cls === 'a') acts.append(abtn(ICON.speak, 'Listen (Kokoro TTS)', b => playSpeech(d.raw ?? d.textContent, b)));
+        acts.append(abtn(ICON.copy, 'Copy', async b => { await copyText(d.raw ?? d.textContent); b.innerHTML = ICON.ok; setTimeout(() => b.innerHTML = ICON.copy, 1200); }));
+        row.append(d, acts); log.append(row); return d;
+      };
+      const STAGES = {
+        waking: {
+          text: 'Waking…',
+          icon: `<svg class="stage-spinner icon-waking" viewBox="0 0 24 21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path class="wake-horizon" d="M2 20h20" /><path class="wake-sun" d="M6 20a6 6 0 0 1 12 0" fill="rgba(255, 255, 255, 0.15)" /><path class="wake-ray ray-top" d="M12 4v4" /><path class="wake-ray ray-l1" d="M5.5 8l2.5 2.5" /><path class="wake-ray ray-r1" d="M18.5 8l-2.5 2.5" /><path class="wake-ray ray-l2" d="M2.5 15h3.5" /><path class="wake-ray ray-r2" d="M18 15h3.5" /></svg>`
+        },
+        stirring: {
+          text: 'Stirring…',
+          icon: `<svg class="stage-spinner icon-stirring" viewBox="0 0 24 21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path class="noodle-steam steam-1" d="M8 5c-0.8-1 0.8-2 0-3" /><path class="noodle-steam steam-2" d="M12 4.5c-0.8-1 0.8-2 0-3" /><path class="noodle-steam steam-3" d="M16 5c-0.8-1 0.8-2 0-3" /><path d="M3 10h18" stroke-width="1.9" /><path d="M4 10c0 6.5 4 9.5 8 9.5s8-3 8-9.5" fill="rgba(255, 255, 255, 0.08)" /><path d="M8.5 20h7" stroke-width="2" /><g class="stir-tool"><path d="M7 2l8 9" stroke="#ffffff" stroke-width="1.8" /><path d="M10 1.5l6 9.5" stroke="#cccccc" stroke-width="1.6" /><path class="swirl-noodle" d="M12 10c1-1.5 2.5-1.5 3.5 0s2 1.5 3 0" /></g></svg>`
+        },
+        musing: {
+          text: 'Musing…',
+          icon: `<svg class="stage-spinner icon-musing" viewBox="0 0 24 21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path class="brain-left" d="M12 4c-1.5 0-2.8.8-3.4 2A3.5 3.5 0 0 0 5 9.5a3.5 3.5 0 0 0 .5 5A4 4 0 0 0 10 20c.7 0 1.4-.2 2-.5" /><path class="brain-right" d="M12 4c1.5 0 2.8.8 3.4 2A3.5 3.5 0 0 1 19 9.5a3.5 3.5 0 0 1-.5 5A4 4 0 0 1 14 20c-.7 0-1.4-.2-2-.5" /><path d="M12 4.5v15" stroke-dasharray="1 2" stroke-width="1.4" /><path class="synapse s1" d="M8.5 9.5c1 0 1.5 1 1.5 2s-1 2-2 2" stroke-width="1.4" /><path class="synapse s2" d="M15.5 9.5c-1 0-1.5 1-1.5 2s1 2 2 2" stroke-width="1.4" /><circle class="synapse-dot dot1" cx="8" cy="8.5" r="0.85" fill="currentColor" stroke="none" /><circle class="synapse-dot dot2" cx="16" cy="8.5" r="0.85" fill="currentColor" stroke="none" /><circle class="synapse-dot dot3" cx="12" cy="11.5" r="0.85" fill="currentColor" stroke="none" /></svg>`
+        }
+      };
+      const BRAIN_ICON_DONE = `<svg class="stage-spinner icon-musing done" style="opacity:0.7;filter:none;transform:none" viewBox="0 0 24 21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path class="brain-left" d="M12 4c-1.5 0-2.8.8-3.4 2A3.5 3.5 0 0 0 5 9.5a3.5 3.5 0 0 0 .5 5A4 4 0 0 0 10 20c.7 0 1.4-.2 2-.5" /><path class="brain-right" d="M12 4c1.5 0 2.8.8 3.4 2A3.5 3.5 0 0 1 19 9.5a3.5 3.5 0 0 1-.5 5A4 4 0 0 1 14 20c-.7 0-1.4-.2-2-.5" /><path d="M12 4.5v15" stroke-dasharray="1 2" stroke-width="1.4" /></svg>`;
+      const makeStageEl = key => {
+        const st = STAGES[key];
+        if (!st) return null;
+        const el = document.createElement('div');
+        el.className = 'ai-stage-item';
+        const chars = Array.from(st.text).map((ch, i) => `<span class="reveal-char" style="--i:${i}">${ch === ' ' ? '&nbsp;' : ch}</span>`).join('');
+        el.innerHTML = `${st.icon}<span class="reveal-text">${chars}</span>`;
+        return el;
+      };
+      const setBezelThinking = () => {};
+      window.setBezelThinking = setBezelThinking;
+      window.chatHydrate = msgs => {
+        log.replaceChildren();
+        lastMsgDateKey = null;
+        (msgs || []).forEach(m => add(m.role === 'user' ? 'u' : 'a', m.content, m.ts || m.createdAt));
+      };
+      /* ---------- demo stream (used only while no model is selected) ----------
+         Streams an example <think>...</think> block plus a short reply in small uneven chunks, like a real model would. */
+      const DEMO_THINK = "Sleep was short and the day started late. I should keep the answer practical, kind and clearly structured.";
+      const DEMO_REPLY = "Here is a quick read of your day (example reply, no model connected).\n\n" +
+        "**Sleep.** You slept roughly six hours and woke later than your usual rhythm, so your body clock has probably drifted a little. This is common after a short night, and it usually settles within a couple of days if the next morning starts at a steady time.\n\n" +
+        "**Activity.** There is a good, long block of movement in the afternoon, but nothing in the first hours after waking. Morning light and a short walk are among the simplest ways to anchor your rhythm, and they tend to lift energy for the rest of the day.\n\n" +
+        "**Meals and hydration.** The first meal came late and was fairly heavy, with little protein early on. Only a few small drinks are logged before noon, which can easily explain the dip in focus around midday. A lighter, protein-first breakfast and a glass of water soon after waking would steady things considerably.\n\n" +
+        "Three small steps for tomorrow:\n\n" +
+        "1. Wake at a fixed time and get light and a short walk in the first hour.\n" +
+        "2. Drink water early, before your first coffee if you can.\n" +
+        "3. Start with a protein-first breakfast, then keep lunch light.\n\n" +
+        "None of this is a diagnosis. Small, steady changes at the start of the day usually move the whole rhythm, so there is no need to fix everything at once.";
+      const demoBody = () => {
+        const full = '<think>' + DEMO_THINK + '</think>' + DEMO_REPLY, endTag = full.indexOf('</think>'), enc = new TextEncoder();
+        let i = 0;
+        return {
+          getReader: () => ({
+            read: async () => {
+              if (i >= full.length) return { done: true };
+              await new Promise(r => setTimeout(r, i === 0 ? 2600 : 30 + Math.random() * 45));
+              let n = i === 0 ? 7 : 2 + Math.floor(Math.random() * 6);
+              if (i < endTag && i + n > endTag) n = endTag - i;       // never split the closing tag
+              if (i === endTag) n = 8;
+              const v = enc.encode(full.slice(i, i + n)); i += n;
+              return { done: false, value: v };
+            }
+          })
+        };
+      };
+      async function send() {
+        const t0 = $('pText').value.trim();
+        if ((!t0 && !att.length) || busy) {
+          if (!t0) { $('pText').value = ''; updatePTextHeight(true); }
+          return;
+        }
+        if (txChips.length) return warn('Still transcribing, one moment');   // no model selected -> demo stream below
+        if (recChip) return note('Stop the recording first.');
+        if (att.some(a => a.kind === 'image') && !(model.caps || []).includes('vision')) return note(model.name + ' cannot read images. Pick a vision model.');
+        const t = t0 || 'Please review the attachment.', label = att.length ? '\n[attached: ' + att.map(a => a.name).join(', ') + ']' : '';
+        const payload = {
+          threadId: activeThreadId,
+          message: t,
+          model: model.id,
+          think,
+          clock: window.clockNow && clockNow(),
+          viewDate: window.viewDate,
+          tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          contextLength: window.getSettings ? window.getSettings().contextLength : 8192,
+          images: att.filter(a => a.kind === 'image').map(a => a.data),
+          files: att.filter(a => a.kind === 'file').map(a => ({ name: a.name, text: a.data })),
+          audio: att.filter(a => a.kind === 'audio').map(a => ({ mime: a.mime, data: a.data }))
+        };
+        att = []; drawChips();
+        busy = true; $('pText').value = ''; updatePTextHeight(true); openChat(true);
+        setBezelThinking(true);
+        if (window.pgSpin) pgSpin(true);                       // waiting for the model: comets circle the boundary
+        const nowIso = window.clockNow ? clockNow().iso : new Date().toISOString();
+        const q = add('u', t + label, nowIso), out = add('a', '', nowIso), orow = out.parentElement;
+        const host = document.createElement('div');
+        host.className = 'ai-thinking';
+        out.replaceChildren(host);
+
+        const setStage = key => {
+          if (!out.contains(host)) return;
+          const prev = host.querySelector('.ai-stage-item.active');
+          const next = makeStageEl(key);
+          if (!next) return;
+          if (prev) {
+            prev.classList.remove('active');
+            prev.classList.add('leave');
+            setTimeout(() => { if (prev.parentElement) prev.remove(); }, 500);
+          }
+          host.append(next);
+          next.offsetWidth;
+          requestAnimationFrame(() => next.classList.add('active'));
+        };
+
+        setStage('waking');
+        const stageT1 = setTimeout(() => setStage('stirring'), 2500);
+        const stageT2 = setTimeout(() => setStage('musing'), 5800);
+        orow.classList.add('busy');                          // hide the AI actions until the reply has finished
+        log.scrollTop = q.parentElement.offsetTop - 4;       // question at the top once; the stream below is never followed
+        try {
+          const r = model.id ? await fetch('/api/chat', { method: 'POST', headers: JSONH, body: JSON.stringify(payload) }) : { body: demoBody() };
+          if (r.headers && r.headers.get) {
+            const xTid = r.headers.get('x-thread-id');
+            if (xTid && xTid !== activeThreadId) {
+              activeThreadId = xTid;
+              window.activeThreadId = xTid;
+            }
+          }
+          const rd = r.body.getReader(), dec = new TextDecoder();
+          let acc = '';
+          for (; ;) {
+            const { done, value } = await rd.read();
+            if (done) break;
+            clearTimeout(stageT1);
+            clearTimeout(stageT2);
+            acc += dec.decode(value, { stream: true });
+            showAI(out, acc);
+          }
+        } catch (e) {
+          clearTimeout(stageT1);
+          clearTimeout(stageT2);
+          setAI(out, (out.raw || '') + '\n[could not reach the server]');
+        } finally {
+          clearTimeout(stageT1);
+          clearTimeout(stageT2);
+          setBezelThinking(false);
+          if (window.pgSpin) { pgSpin(false); pgWave(0, true); }   // finished: park, fade the wave out
+          orow.classList.remove('busy');
+          busy = false;
+          if (typeof refreshThreadsList === 'function') setTimeout(refreshThreadsList, 2500);
+        }
+      }
+      // ---------- attachments (+), voice note (no fixed limit, see MAX_AUDIO_SEC), thinking toggle ----------
+      const MAX_AUDIO_SEC = 600;   // longest recording / audio file in seconds: processed locally with OpenAI Whisper
+      let att = [], recChip = null, stopRec = null, think = false; const txChips = [];   // txChips: 'Transcribing...' chips while a voice clip is being turned into text
+      const chips = $('attRow'), plus = $('plusBtn'), pmenu = $('plusMenu'), thinkBtn = $('thinkBtn'), micBtn = $('pMic');
+      const drawChips = () => {
+        chips.replaceChildren(...att.map((a, i) => {
+          const c = mk('chip');
+          if (a.kind === 'image') { const im = mk('', undefined, 'img'); im.src = a.url; im.alt = ''; c.append(im); } else c.append(fileIcon(a.name, a.kind));
+          const x = mk('', '\u00d7', 'button'); x.type = 'button'; x.setAttribute('aria-label', 'Remove ' + a.name);
+          x.onclick = e => { e.stopPropagation(); att.splice(i, 1); drawChips(); };
+          c.append(mk('', a.name, 'span'), x); return c;
+        }), ...(recChip ? [recChip] : []), ...txChips);
+        P.classList.toggle('att', att.length > 0 || !!recChip || txChips.length > 0);
+      };
+      const note = msg => { openChat(true); const n = mk('chip err', msg); chips.append(n); P.classList.add('att'); setTimeout(() => { n.remove(); drawChips(); }, 3500); };
+      const b64 = f => new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(f); });
+      const shrink = url => new Promise(r => { const im = new Image(); im.onload = () => { const k = Math.min(1, 1280 / Math.max(im.width, im.height)), c = document.createElement('canvas'); c.width = im.width * k; c.height = im.height * k; c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); r(c.toDataURL('image/jpeg', .85)); }; im.onerror = () => r(null); im.src = url; });
+      $('fPhoto').onchange = async e => { for (const f of e.target.files) { const url = await shrink(await b64(f)); if (!url) { note(f.name + ' could not be read'); continue; } att.push({ kind: 'image', name: f.name, url, data: url.split(',')[1] }); } e.target.value = ''; openChat(true); drawChips(); };
+      $('fFile').onchange = async e => { for (const f of e.target.files) { if (f.size > 500000) { note(f.name + ' is over 500 KB'); continue; } att.push({ kind: 'file', name: f.name, data: (await f.text()).slice(0, 20000) }); } e.target.value = ''; openChat(true); drawChips(); };
+      // any recorded or dropped audio -> 16 kHz mono 16-bit WAV (Whisper format) -> server -> text into the prompt box
+      const toWav16k = async blob => {
+        const AC = window.AudioContext || window.webkitAudioContext, ctx = new AC();
+        let buf; try { buf = await ctx.decodeAudioData(await blob.arrayBuffer()); } finally { ctx.close(); }
+        if (buf.duration > MAX_AUDIO_SEC) throw new Error('longer than ' + (MAX_AUDIO_SEC >= 120 ? Math.round(MAX_AUDIO_SEC / 60) + ' minutes' : MAX_AUDIO_SEC + ' seconds'));
+        const off = new OfflineAudioContext(1, Math.max(1, Math.ceil(buf.duration * 16000)), 16000), src = off.createBufferSource();
+        src.buffer = buf; src.connect(off.destination); src.start();
+        const pcm = (await off.startRendering()).getChannelData(0), v = new DataView(new ArrayBuffer(44 + pcm.length * 2)), w = (o, t) => [...t].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+        w(0, 'RIFF'); v.setUint32(4, 36 + pcm.length * 2, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+        v.setUint32(24, 16000, true); v.setUint32(28, 32000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, pcm.length * 2, true);
+        for (let i = 0; i < pcm.length; i++) v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, pcm[i])) * 0x7fff, true);
+        return new Blob([v], { type: 'audio/wav' });
+      };
+      async function dictate(blob, label) {
+        const n = mk('chip rec'); n.append(mk('', 'Transcribing ' + label + '\u2026', 'span')); txChips.push(n); openChat(true); drawChips();
