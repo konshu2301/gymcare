@@ -267,3 +267,93 @@ export async function registerStudio(app, { mongo, OLLAMA, here, port = +process
       reply.hijack();
       const res = reply.raw;
       res.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no' });
+      const send = o => { if (!res.destroyed) res.write(JSON.stringify(o) + '\n'); };
+      const ac = new AbortController();
+      res.on('close', () => { if (!res.writableEnded) ac.abort(); });
+
+      const t0 = Date.now();
+      let ttft = null, final = null, ok = true, err = null, buf = '';
+      try {
+        const r = await fetch(OLLAMA + '/api/chat', { method: 'POST', headers: JSONH, body: JSON.stringify(body), signal: ac.signal });
+        if (!r.ok) throw new Error((await r.text()).slice(0, 300) || `Ollama ${r.status}`);
+        const dec = new TextDecoder();
+        for await (const chunk of r.body) {
+          buf += dec.decode(chunk, { stream: true });
+          let nl;
+          while ((nl = buf.indexOf('\n')) >= 0) {
+            const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
+            if (!line) continue;
+            const j = JSON.parse(line);
+            if (j.error) throw new Error(j.error);
+            const m = j.message || {};
+            if ((m.content || m.thinking) && ttft === null) ttft = Date.now() - t0;
+            if (m.content || m.thinking) send({ t: 'delta', c: m.content || '', th: m.thinking || '' });
+            if (j.done) final = j;
+          }
+        }
+      } catch (e) {
+        ok = false; err = ac.signal.aborted ? 'aborted by user' : e.message;
+        if (!ac.signal.aborted) send({ t: 'error', error: e.message });
+      }
+      const numCtx = options.num_ctx ?? null;
+      recordLlmCall({ purpose, model: b.model, startedAt: t0, ttftMs: ttft, final, success: ok, error: err, numCtx, think: typeof b.think === 'boolean' ? b.think : null, temperature: options.temperature ?? null, presetId: b.presetId ? String(b.presetId).slice(0, 40) : null, runId: b.runId });
+      send({ t: 'done', ok, stats: statsFromFinal(final, { startedAt: t0, ttftMs: ttft, numCtx }), doneReason: final?.done_reason || null });
+      res.end();
+    });
+
+    // ----- presets -----
+    const cleanPreset = (id, b) => ({
+      _id: id, name: String(b.name || id).slice(0, 60), description: String(b.description || '').slice(0, 300),
+      model: b.model ? String(b.model).slice(0, 100) : null,
+      system_extra: String(b.system_extra || '').slice(0, 20000), system_mode: b.system_mode === 'replace' ? 'replace' : 'append',
+      options: sanitizeOptions(b.options), think: typeof b.think === 'boolean' ? b.think : null,
+      keep_alive: cleanKeepAlive(b.keep_alive), format: cleanFormat(b.format)
+    });
+    inst.get('/api/presets', async () => ({ presets: await presets.find({}).sort({ name: 1 }).toArray() }));
+    inst.put('/api/presets/:id', async (req, reply) => {
+      const id = slug(req.params.id);
+      if (!id) return reply.code(400).send({ error: 'bad id' });
+      const p = cleanPreset(id, req.body || {});
+      const { _id, ...rest } = p;
+      await presets.updateOne({ _id: id }, { $set: { ...rest, updatedAt: new Date() }, $setOnInsert: { createdAt: new Date(), active: false } }, { upsert: true });
+      await refreshActive();
+      return { ok: true, id };
+    });
+    inst.delete('/api/presets/:id', async req => { await presets.deleteOne({ _id: slug(req.params.id) }); await refreshActive(); return { ok: true }; });
+    inst.post('/api/presets/:id/activate', async (req, reply) => {
+      const id = slug(req.params.id);
+      if (!(await presets.findOne({ _id: id }, { projection: { _id: 1 } }))) return reply.code(404).send({ error: 'no such preset' });
+      await presets.updateMany({ active: true }, { $set: { active: false } });
+      await presets.updateOne({ _id: id }, { $set: { active: true } });
+      await refreshActive();
+      return { ok: true };
+    });
+    inst.post('/api/presets/deactivate', async () => { await presets.updateMany({ active: true }, { $set: { active: false } }); await refreshActive(); return { ok: true }; });
+
+    // ----- metrics -----
+    inst.get('/api/calls', async req => {
+      const hours = Math.max(1, Math.min(24 * TTL_DAYS, +req.query.hours || 24));
+      const q = { at: { $gte: new Date(Date.now() - hours * 3600e3) } };
+      if (req.query.model) q.model = String(req.query.model);
+      if (req.query.purpose) q.purpose = String(req.query.purpose);
+      if (req.query.runId) q.runId = String(req.query.runId);
+      const limit = Math.max(1, Math.min(3000, +req.query.limit || 1500));
+      const rows = await calls.find(q, { projection: { type: 0 } }).sort({ at: -1 }).limit(limit).toArray();
+      return { rows: rows.map(r => ({ ...r, id: String(r._id), _id: undefined })), truncated: rows.length === limit };
+    });
+    inst.get('/api/guardrails', async req => {
+      const hours = Math.max(1, Math.min(24 * TTL_DAYS, +req.query.hours || 24));
+      const rows = await guards.find({ at: { $gte: new Date(Date.now() - hours * 3600e3) } }, { projection: { type: 0 } }).sort({ at: -1 }).limit(1000).toArray();
+      return { rows: rows.map(r => ({ ...r, id: String(r._id), _id: undefined })) };
+    });
+    inst.post('/api/purge', async req => {
+      const days = Math.max(0, +req.body?.olderThanDays || 0);
+      const q = days ? { at: { $lt: new Date(Date.now() - days * 86400e3) } } : {};
+      const [a, b] = await Promise.all([calls.deleteMany(q), guards.deleteMany(q)]);
+      return { ok: true, deleted: { llm_calls: a.deletedCount, guardrail_events: b.deletedCount } };
+    });
+  }, { prefix: '/studio' });
+
+  console.log(`GymAI Studio: http://127.0.0.1:${port}/studio  (metrics DB: ${mdb.databaseName})`);
+  return { recordLlmCall, recordGuardrail, applyToChat, preset };
+}
