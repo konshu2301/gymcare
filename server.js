@@ -323,3 +323,112 @@ async function transcribe(a, modelName = null) {
       p.on('error', rej);
       p.on('close', code => code === 0 ? res(o) : rej(new Error(e.trim() || 'whisper exit ' + code)));
     });
+
+    const j = JSON.parse(out.trim().split('\n').pop());
+    return (j.text || '').trim();
+  } finally {
+    try { unlinkSync(audioFile); } catch { }
+  }
+}
+
+// ---------- text-to-speech: Kokoro-82M TTS (local ONNX) ----------
+const KOKORO_DIR = process.env.KOKORO_DIR || join(process.env.HOME || '/home/tonikroos', '.cache', 'kokoro');
+const KOKORO_MODEL = process.env.KOKORO_MODEL || join(KOKORO_DIR, 'kokoro-v1.0.onnx');
+const KOKORO_VOICES = process.env.KOKORO_VOICES || join(KOKORO_DIR, 'voices-v1.0.bin');
+
+let kokoroWorker = null;
+const kokoroPending = new Map();
+let kokoroWorkerReady = false;
+let kokoroAvailableVoices = [];
+const kokoroIdle = makeIdle(() => kokoroWorker, () => kokoroPending.size > 0);
+
+function initKokoroWorker() {
+  if (kokoroWorker) return;
+  try {
+    const scriptPath = join(here, 'voice', 'kokoro_tts.py');
+    if (!existsSync(scriptPath) || !existsSync(KOKORO_MODEL) || !existsSync(KOKORO_VOICES)) return;
+    kokoroWorker = spawn(PY, [scriptPath, '--worker'], {
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...process.env, PYTHONUNBUFFERED: '1', KOKORO_DIR, KOKORO_MODEL, KOKORO_VOICES }
+    });
+
+    let buf = '';
+    kokoroWorker.stdout.on('data', chunk => {
+      buf += chunk.toString();
+      let nl;
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (!line) continue;
+        try {
+          const msg = JSON.parse(line);
+          if (msg.status === 'ready') {
+            kokoroWorkerReady = true;
+            kokoroAvailableVoices = msg.voices || [];
+          } else if (msg.id && kokoroPending.has(msg.id)) {
+            const { resolve, reject } = kokoroPending.get(msg.id);
+            kokoroPending.delete(msg.id);
+            if (msg.error) reject(new Error(msg.error));
+            else resolve(msg);
+          }
+        } catch { }
+      }
+    });
+
+    kokoroWorker.on('error', () => {
+      kokoroWorker = null;
+      kokoroWorkerReady = false;
+    });
+
+    kokoroWorker.on('exit', () => {
+      kokoroWorker = null;
+      kokoroWorkerReady = false;
+      for (const [id, { reject }] of kokoroPending.entries()) {
+        reject(new Error('Kokoro TTS worker exited'));
+      }
+      kokoroPending.clear();
+    });
+  } catch {
+    kokoroWorker = null;
+    kokoroWorkerReady = false;
+  }
+}
+
+async function synthesizeSpeech(text, options = {}) {
+  if (!text || !text.trim()) return null;
+  kokoroIdle.touch();
+  if (!kokoroWorker) initKokoroWorker();                                      // first use, or after an idle stop: start the worker now
+  if (kokoroWorker && !kokoroWorkerReady) await waitFor(() => kokoroWorkerReady || !kokoroWorker, 60000);
+  const id = randomUUID();
+  const voice = options.voice || 'af_sarah';
+  const speed = options.speed || 1.0;
+  const lang = options.lang || 'en-us';
+
+  // 1. Warm persistent worker for sub-second synthesis
+  if (kokoroWorker && kokoroWorkerReady) {
+    return await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        kokoroPending.delete(id);
+        reject(new Error('Kokoro TTS worker timeout'));
+      }, 30000);
+      kokoroPending.set(id, {
+        resolve: res => { clearTimeout(timer); kokoroIdle.touch(); resolve(res); },
+        reject: err => { clearTimeout(timer); reject(err); }
+      });
+      kokoroWorker.stdin.write(JSON.stringify({ id, text: text.trim(), voice, speed, lang }) + '\n');
+    });
+  }
+
+  // 2. Direct on-demand CLI fallback
+  const scriptPath = join(here, 'voice', 'kokoro_tts.py');
+  const tmpOut = join(tmpdir(), `kokoro-${id}.wav`);
+  try {
+    await new Promise((res, rej) => {
+      const p = spawn(PY, [scriptPath, text.trim(), tmpOut, voice], {
+        windowsHide: true,
+        env: { ...process.env, PYTHONUNBUFFERED: '1', KOKORO_DIR, KOKORO_MODEL, KOKORO_VOICES }
+      });
+      let e = '';
+      p.stderr.on('data', d => e = (e + d).slice(-800));
+      p.on('error', rej);
