@@ -8780,3 +8780,802 @@
       };
       async function dictate(blob, label) {
         const n = mk('chip rec'); n.append(mk('', 'Transcribing ' + label + '\u2026', 'span')); txChips.push(n); openChat(true); drawChips();
+        try {
+          const wav = (await b64(await toWav16k(blob))).split(',')[1];
+          const sttModel = window.getSettings ? window.getSettings().sttModel : 'small';
+          const r = await fetch('/api/transcribe', { method: 'POST', headers: JSONH, body: JSON.stringify({ audio: { mime: 'audio/wav', data: wav }, model: sttModel }) });
+          const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'server ' + r.status);
+          const text = (j.text || '').trim(), t = $('pText');
+          if (!text) warn('No speech heard in ' + label);
+          else { t.value = t.value && !/\s$/.test(t.value) ? t.value + ' ' + text : t.value + text; t.dispatchEvent(new Event('input')); t.focus(); t.setSelectionRange(t.value.length, t.value.length); }
+        } catch (e) { warn('Transcription failed: ' + e.message); }
+        txChips.splice(txChips.indexOf(n), 1); drawChips();
+      }
+      async function record() {
+        if (recChip) return;
+        let stream; try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { return note('Microphone not available.'); }
+        const mr = new MediaRecorder(stream), parts = [], t0 = Date.now(), fmt = s => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+        recChip = mk('chip rec'); const lab = mk('', 'Recording 0:00', 'span'), stop = mk('', 'Stop', 'button'); stop.type = 'button'; recChip.append(lab, stop);
+        const tick = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); lab.textContent = 'Recording ' + fmt(s); if (s >= MAX_AUDIO_SEC) mr.stop(); }, 250);
+        mr.ondataavailable = e => parts.push(e.data);
+        mr.onstop = async () => {
+          clearInterval(tick); stream.getTracks().forEach(t => t.stop());
+          const s = Math.round((Date.now() - t0) / 1000);
+          recChip = null; stopRec = null; micBtn.classList.remove('rec'); micBtn.setAttribute('aria-label', 'Record voice'); drawChips(); dictate(new Blob(parts, { type: mr.mimeType }), 'voice ' + fmt(s));
+        };
+        stop.onclick = e => { e.stopPropagation(); mr.stop(); };
+        stopRec = () => { if (mr.state !== 'inactive') mr.stop(); };
+        micBtn.classList.add('rec'); micBtn.setAttribute('aria-label', 'Stop recording');
+        openChat(true); drawChips(); mr.start();
+      }
+      const closePlus = () => { pmenu.classList.remove('open'); plus.setAttribute('aria-expanded', 'false'); };
+      plus.addEventListener('click', e => { e.stopPropagation(); plus.setAttribute('aria-expanded', pmenu.classList.toggle('open')); });
+      pmenu.addEventListener('click', e => { const k = e.target.closest('[data-k]'); if (!k) return; closePlus(); ({ file: () => $('fFile').click(), photo: () => $('fPhoto').click(), rec: record })[k.dataset.k](); });
+      document.addEventListener('pointerdown', e => { if (!e.target.closest('#plusWrap')) closePlus(); });
+
+      // ---- file dropper: works on the chat box minimized and expanded (stays as it is, the chips show the files) ----
+      const TEXT_EXT = /\.(txt|md|markdown|csv|tsv|json|log|xml|ya?ml|ini|toml|html|css|js|ts|py|sql|sh)$/i;
+      const warn = msg => { const n = mk('chip err', msg); chips.append(n); P.classList.add('att'); setTimeout(() => { n.remove(); drawChips(); }, 3500); };
+      async function addFiles(files) {
+        for (const f of files) {
+          if (f.type.startsWith('image/')) { const url = await shrink(await b64(f)); if (!url) { warn(f.name + ' could not be read'); continue; } att.push({ kind: 'image', name: f.name, url, data: url.split(',')[1] }); }
+          else if (f.type.startsWith('text/') || f.type === 'application/json' || TEXT_EXT.test(f.name)) { if (f.size > 500000) { warn(f.name + ' is over 500 KB'); continue; } att.push({ kind: 'file', name: f.name, data: (await f.text()).slice(0, 20000) }); }
+          else if (f.type.startsWith('audio/') || /\.(mp3|wav|m4a|ogg|webm|flac|aac)$/i.test(f.name)) { if (f.size > 20e6) warn(f.name + ' is over 20 MB'); else dictate(f, f.name); }   // audio is transcribed, not attached
+          else warn(f.name + ' type is not supported');
+        }
+        drawChips();
+      }
+      const hint = mk('', undefined, 'div'); hint.id = 'dropHint'; hint.setAttribute('aria-hidden', 'true');
+      hint.append(fileIcon('x.txt'), mk('', 'Drop files to attach', 'span')); P.append(hint);
+      const hasFiles = e => [...(e.dataTransfer && e.dataTransfer.types || [])].includes('Files');
+      let dn = 0; const endDrop = () => { dn = 0; P.classList.remove('drop'); };
+      P.addEventListener('dragenter', e => { if (!hasFiles(e)) return; e.preventDefault(); dn++; P.classList.add('drop'); });
+      P.addEventListener('dragover', e => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+      P.addEventListener('dragleave', e => { if (hasFiles(e) && --dn <= 0) endDrop(); });
+      P.addEventListener('drop', e => { if (!hasFiles(e)) return; e.preventDefault(); endDrop(); addFiles([...e.dataTransfer.files]); });
+      document.addEventListener('dragover', e => { if (hasFiles(e) && !e.target.closest('#prompt')) e.preventDefault(); });   // a file dropped beside the box must not navigate the window to it
+      document.addEventListener('drop', e => { if (hasFiles(e) && !e.target.closest('#prompt')) e.preventDefault(); endDrop(); });
+      document.addEventListener('dragleave', e => { if (!e.relatedTarget) endDrop(); });
+      const syncThink = () => { const ok = (model.caps || []).includes('thinking'); if (!ok) think = false; thinkBtn.disabled = !ok; thinkBtn.title = ok ? 'Thinking mode' : 'This model has no thinking mode'; thinkBtn.setAttribute('aria-pressed', think); };
+      thinkBtn.addEventListener('click', e => { e.stopPropagation(); think = !think; syncThink(); });
+      const pulseBtn = $('pulseBtn');
+      if (pulseBtn) pulseBtn.addEventListener('click', e => { e.stopPropagation(); window.open('/studio', '_blank'); });
+      const showAI = (d, acc) => {
+        if (window.pgSpin) {                                   // comets keep circling while the model is musing, park once it has mused
+          const thinking = acc.startsWith('<think>') && !acc.includes('</think>'), partialTag = acc.length < 7 && '<think>'.startsWith(acc);
+          if (!thinking && !partialTag) pgSpin(false);
+          pgWave(acc.length, false, acc);                           // wave follows the generated length (shows once parked)
+        }
+        const m = acc.match(/^<think>([\s\S]*?)(?:<\/think>|$)/);
+        if (!m) {
+          setBezelThinking(false);
+          return setAI(d, acc);
+        }
+        const isDone = acc.includes('</think>');
+        setBezelThinking(!isDone);
+        const rest = acc.slice(m[0].length); setAI(d, rest);
+        const det = mk('think', undefined, 'details'); if (!rest) det.open = true;
+        const summ = mk('', undefined, 'summary');
+        summ.innerHTML = (isDone ? BRAIN_ICON_DONE : STAGES.musing.icon) + '<span>' + (isDone ? 'Mused' : 'Musing…') + '</span>';
+        det.append(summ, mk('', m[1].trim(), 'div')); d.prepend(det);
+      };
+      $('pSend').addEventListener('click', send);
+      micBtn.addEventListener('click', () => { if (stopRec) stopRec(); else record(); });   // mic beside send: tap to start, tap again to stop, text lands in the prompt box
+      $('pText').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
+
+      // ---------- Multi-thread chat management ----------
+      let threadsList = [];
+      let activeThreadId = null;
+
+      const escTh = t => String(t || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+      const setThreadTitleUI = title => {
+        const t = (title || 'Chat').trim();
+        const el = $('thTitle'), btn = $('thBtn');
+        if (el) el.textContent = t;
+        if (btn) btn.title = 'Conversation: ' + t;
+      };
+
+      const closeTh = () => {
+        const menu = $('thMenu'), btn = $('thBtn');
+        if (menu) menu.classList.remove('open');
+        if (btn) btn.setAttribute('aria-expanded', 'false');
+      };
+
+      const renderThreads = () => {
+        const listEl = $('thList');
+        if (!listEl) return;
+        const cur = threadsList.find(t => t.id === activeThreadId);
+        setThreadTitleUI(cur?.title || (threadsList.length ? 'Conversations' : 'Chat'));
+
+        if (!threadsList.length) {
+          listEl.innerHTML = '<div style="padding:12px;text-align:center;color:#666;font-size:11px;">No conversations yet</div>';
+          return;
+        }
+
+        listEl.innerHTML = threadsList.map(t => {
+          const isActive = t.id === activeThreadId;
+          const displayTitle = escTh(t.title || 'Untitled Chat');
+          const timeStr = t.updatedAt ? new Date(t.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+          const meta = [t.date, timeStr].filter(Boolean).join(' · ');
+          return `
+            <div class="th-item${isActive ? ' active' : ''}" data-id="${escTh(t.id)}" role="button" tabindex="0">
+              <div class="th-item-main">
+                <span class="th-item-title">${displayTitle}</span>
+                ${meta ? `<span class="th-item-meta">${escTh(meta)}</span>` : ''}
+              </div>
+              <button type="button" class="th-item-del" data-del="${escTh(t.id)}" title="Delete conversation" aria-label="Delete conversation">&times;</button>
+            </div>
+          `;
+        }).join('');
+      };
+
+      const switchThread = async id => {
+        if (!id) return;
+        closeTh();
+        if (id === activeThreadId) return;
+        activeThreadId = id;
+        window.activeThreadId = id;
+        renderThreads();
+        try {
+          const r = await fetch('/api/threads/' + id, { headers: { 'x-sid': SID } });
+          if (r.ok) {
+            const data = await r.json();
+            window.chatHydrate(data.messages || []);
+            if (data.thread?.title) {
+              const item = threadsList.find(t => t.id === id);
+              if (item) item.title = data.thread.title;
+              renderThreads();
+            }
+          }
+        } catch (e) {
+          console.error('Failed to load thread messages:', e);
+        }
+      };
+
+      const createNewThread = async () => {
+        closeTh();
+        try {
+          const title = 'New Conversation';
+          const r = await fetch('/api/threads', {
+            method: 'POST',
+            headers: JSONH,
+            body: JSON.stringify({
+              title,
+              date: window.viewDate || null,
+              model: model && model.id ? model.id : null
+            })
+          });
+          if (r.ok) {
+            const { thread } = await r.json();
+            threadsList.unshift(thread);
+            activeThreadId = thread.id;
+            window.activeThreadId = thread.id;
+            window.chatHydrate([]);
+            renderThreads();
+            $('pText').focus();
+          }
+        } catch (e) {
+          console.error('Failed to create new thread:', e);
+        }
+      };
+
+      const deleteThread = async (id, e) => {
+        if (e) e.stopPropagation();
+        try {
+          await fetch('/api/threads/' + id, { method: 'DELETE', headers: { 'x-sid': SID } });
+          threadsList = threadsList.filter(t => t.id !== id);
+          if (activeThreadId === id) {
+            if (threadsList.length > 0) {
+              await switchThread(threadsList[0].id);
+            } else {
+              activeThreadId = null;
+              window.activeThreadId = null;
+              window.chatHydrate([]);
+              renderThreads();
+            }
+          } else {
+            renderThreads();
+          }
+        } catch (e) {
+          console.error('Failed to delete thread:', e);
+        }
+      };
+
+      const refreshThreadsList = async () => {
+        try {
+          const r = await fetch('/api/threads', { headers: { 'x-sid': SID } });
+          if (r.ok) {
+            const { threads = [] } = await r.json();
+            threadsList = threads;
+            if (activeThreadId && !threadsList.some(t => t.id === activeThreadId)) {
+              activeThreadId = threadsList[0]?.id || null;
+            } else if (!activeThreadId && threadsList.length) {
+              activeThreadId = threadsList[0].id;
+            }
+            window.activeThreadId = activeThreadId;
+            renderThreads();
+          }
+        } catch { }
+      };
+
+      window.initThreads = (list, curId) => {
+        threadsList = list || [];
+        activeThreadId = curId || threadsList[0]?.id || null;
+        window.activeThreadId = activeThreadId;
+        renderThreads();
+      };
+
+      const thBtn = $('thBtn'), thMenu = $('thMenu'), thNewBtn = $('thNewBtn'), thList = $('thList');
+      if (thBtn && thMenu) {
+        thBtn.addEventListener('click', e => {
+          e.stopPropagation();
+          const isOpen = thMenu.classList.toggle('open');
+          thBtn.setAttribute('aria-expanded', isOpen);
+        });
+      }
+
+      if (thNewBtn) {
+        thNewBtn.addEventListener('click', e => {
+          e.stopPropagation();
+          createNewThread();
+        });
+      }
+
+      if (thList) {
+        thList.addEventListener('click', e => {
+          const delBtn = e.target.closest('[data-del]');
+          if (delBtn) {
+            deleteThread(delBtn.dataset.del, e);
+            return;
+          }
+          const item = e.target.closest('.th-item');
+          if (item && item.dataset.id) {
+            switchThread(item.dataset.id);
+          }
+        });
+      }
+
+      document.addEventListener('pointerdown', e => {
+        if (!e.target.closest('#thWrap')) closeTh();
+      });
+
+      addEventListener('keydown', e => {
+        if (e.key === 'Escape' && thMenu && thMenu.classList.contains('open')) {
+          closeTh();
+          if (thBtn) thBtn.focus();
+        }
+      });
+    })();
+
+    // ---------- Save prompt: when the window closes, or before switching away from an unsaved session ----------
+    // Saving keeps the session as a named profile; "Don't save" leaves it to be deleted by the server after 3 days.
+    let sessionDone = false, askPending = null;
+    // write the current profile fields to the backend right now (normally they are sent 0.6 s after the last edit)
+    const flushProfile = async () => {
+      if (hydrating) return; clearTimeout(saveT);
+      const p = profilePayload(); if (!Object.values(p).some(v => v !== null && v !== '')) return;
+      try { await fetch('/api/profile', { method: 'PUT', headers: JSONH, body: JSON.stringify(p) }); } catch { }
+    };
+    // force = explicit "Close session": always ask (unless already saved), even if "Don't save" was chosen earlier
+    // force = explicit "Close session" button; closing = the window is being closed. Both always show the dialog,
+    // also for an already saved profile (then it only asks about scoring). Switching profile stays silent for saved ones.
+    window.askSave = (force = false, closing = false) => askPending ??= (async () => {
+      await flushProfile();
+      if (sessionDone && !force) return true;
+      let st; try { st = await (await fetch('/api/session', { headers: { 'x-sid': SID } })).json(); } catch { return true; }
+      const ask = force || closing;
+      if (st.saved ? !ask : (!st.hasData && !ask)) return true;
+      const dlg = document.getElementById('saveDlg'), name = document.getElementById('sdName'), hint = document.getElementById('sdHint');
+      const yes = document.getElementById('sdYes'), no = document.getElementById('sdNo'), chatRow = document.getElementById('sdChatRow'), chk = document.getElementById('sdChat');
+      const title = document.getElementById('sdTitle'), text = document.getElementById('sdText'), sc = document.getElementById('sdScore');
+      return await new Promise(done => {
+        let isHiding = false;
+        const hide = () => new Promise(res => {
+          if (isHiding) return res();
+          isHiding = true;
+          dlg.classList.add('closing');
+          setTimeout(() => {
+            dlg.classList.remove('open', 'closing');
+            dlg.setAttribute('aria-hidden', 'true');
+            isHiding = false;
+            res();
+          }, 240);
+        });
+        const finish = async () => { sessionDone = true; window.__scoreDay = sc.checked; await hide(); done(true); };
+        const cancel = async () => { await hide(); done(false); };
+        hint.textContent = ''; chk.checked = true; sc.checked = true;
+        if (st.saved) {                                   // already a profile: just confirm closing and choose scoring
+          title.textContent = 'Close this session?';
+          text.textContent = (st.name ? 'Your profile \u201c' + st.name + '\u201d is already saved. ' : 'Your profile is already saved. ') + 'Let the model score your logged days before closing?';
+          name.style.display = 'none'; chatRow.hidden = true; no.textContent = 'Cancel'; yes.textContent = 'Close session'; yes.disabled = false;
+          no.onclick = cancel; yes.onclick = finish;
+          dlg.onkeydown = e => { if (e.key === 'Escape') cancel(); if (e.key === 'Enter') finish(); };
+        } else {
+          title.textContent = 'Save your profile?';
+          text.textContent = 'Name it to keep your details and come back from the profile menu. Anything unsaved is deleted after 3 days.';
+          name.style.display = ''; name.value = ''; chatRow.hidden = !st.hasChat; no.textContent = "Don't save"; yes.textContent = 'Save profile'; yes.disabled = true;
+          name.oninput = () => { yes.disabled = !name.value.trim(); };
+          name.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter' && !yes.disabled) yes.click(); if (e.key === 'Escape') cancel(); };
+          dlg.onkeydown = e => { if (e.key === 'Escape') cancel(); };
+          no.onclick = finish;
+          yes.onclick = async () => {
+            yes.disabled = true;
+            try {
+              const r = await fetch('/api/session/save', { method: 'POST', headers: JSONH, body: JSON.stringify({ name: name.value.trim(), saveChat: chatRow.hidden ? true : chk.checked }) });
+              if (r.status === 409) { hint.textContent = 'That name is already used'; yes.disabled = false; return; }
+              if (!r.ok) throw new Error(r.status);
+              try { localStorage.setItem('gymcare_active_sid', SID); } catch { }
+              finish();
+            } catch { hint.textContent = 'Could not save, try again'; yes.disabled = !name.value.trim(); }
+          };
+        }
+        dlg.onpointerdown = e => { if (e.target === dlg) cancel(); };
+        dlg.classList.add('open'); dlg.setAttribute('aria-hidden', 'false'); setTimeout(() => (st.saved ? yes : name).focus(), 60);
+      });
+    })().finally(() => { askPending = null; });
+
+    // "Close session" on slide 3: offer to save, then end the session and reopen blank
+    document.getElementById('endBtn').addEventListener('click', async e => {
+      const b = e.currentTarget; if (b.disabled) return; b.disabled = true;
+      try {
+        if (!(await window.askSave(true))) return;                                   // 1) save profile details (+ popup: name, keep chat)
+        try { if (window.playBezelClosing) await window.playBezelClosing(); } catch { }
+        await window.closeSession();                                                  // 2) close the session on the backend (the LLM scores the logged days here)
+        try { localStorage.removeItem('gymcare_active_sid'); } catch { }
+        location.href = '/';                                                          // 3) start blank
+      } finally { b.disabled = false; }
+    });
+
+    // red-orange to green fade: score 0 = orange, 100 = green
+    const scoreCol = sc => { const t = Math.max(0, Math.min(100, sc)) / 100; return 'hsl(' + Math.round(24 + 111 * Math.pow(t, 1.5)) + ',' + Math.round(90 - t * 30) + '%,' + Math.round(52 - t * 7) + '%)'; };
+
+    /* Closing the window without the Close-session button (X, Alt+F4, tab close) must still get the days scored.
+       A keepalive request survives the page being torn down and the server finishes the scoring on its own. */
+    addEventListener('pagehide', () => {
+      if (window.__closing || window.__scoreDay === false) return; window.__closing = true;
+      try { fetch('/api/session/score', { method: 'POST', headers: JSONH, body: '{}', keepalive: true }); } catch { }
+    });
+    window.closeSession = async (bg = false) => {
+      window.__closing = true;                                                         // the normal close path scores itself; pagehide must not repeat it
+      document.body.style.cursor = 'progress';
+      try { await fetch('/api/session/close?' + [bg && 'bg=1', window.__scoreDay === false && 'score=0'].filter(Boolean).join('&'), { method: 'POST', headers: JSONH, body: '{}' }); } catch { }
+      document.body.style.cursor = '';
+    };
+
+  </script>
+  <script>
+    // ======================================================================
+    // 4. CLOCK (all slides): clock, calendar popup, daily refresh
+    // ======================================================================
+
+    // ---------- Clock (Auto = system, Set = manual) ----------
+    (() => {
+      const $ = id => document.getElementById(id);
+      const pad = n => String(n).padStart(2, '0');
+      const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+      const MON = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+      let offset = 0, mode = 'auto';
+      const now = () => new Date(Date.now() + offset);
+      window.clockNow = () => ({ iso: now().toISOString(), mode });
+      window.clockDate = () => { const n = now(); return n.getFullYear() + '-' + pad(n.getMonth() + 1) + '-' + pad(n.getDate()); };
+      let clkKey = '', clkTimer = 0;
+      function tick() {
+        const n = now();
+        clearTimeout(clkTimer);
+        clkTimer = setTimeout(tick, 60000 - (n.getSeconds() * 1000 + n.getMilliseconds()) + 30);   // next minute boundary; seconds are not shown, so no per-second wake-up
+        const key = n.getHours() + ':' + n.getMinutes() + ':' + n.toDateString();
+        if (key === clkKey) return;                                                              // same text as already drawn: no DOM write, no layout
+        clkKey = key;
+        const fit = (el, size, maxW) => { el.setAttribute('font-size', size); const w = el.getComputedTextLength(); if (w > maxW) el.setAttribute('font-size', (size * maxW / w).toFixed(1)); };
+        $('clk-time').textContent = pad(n.getHours()) + ':' + pad(n.getMinutes()); fit($('clk-time'), 74, 173);
+        $('clk-day').textContent = DAYS[n.getDay()]; fit($('clk-day'), 40, 222);
+        $('clk-date').textContent = n.getDate() + ' ' + MON[n.getMonth()] + ' ' + n.getFullYear(); fit($('clk-date'), 32, 176);
+      }
+      tick();
+      function setMode(m) { mode = m; $('clk-gear').classList.toggle('man', m === 'set'); }
+      const press = (el, fn) => { el.addEventListener('click', fn); el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(); } }); };
+      press($('clk-gear'), () => openSet());
+
+      // ----- Set popup, drawn in SVG -----
+      const NS = 'http://www.w3.org/2000/svg';
+      const pop = $('clkSet'), svg = $('clkSvg');
+      const COLS = [
+        { k: 'h', x: 130, cap: 'hour', f: v => pad(v) },
+        { k: 'mi', x: 265, cap: 'min', f: v => pad(v) },
+        { k: 'd', x: 410, cap: 'day', f: v => v },
+        { k: 'mo', x: 550, cap: 'month', f: v => MON[v] },
+        { k: 'y', x: 705, cap: 'year', f: v => v }
+      ];
+      let dr = null;
+      const dim = (y, mo) => new Date(y, mo + 1, 0).getDate();
+      function step(k, dir) {
+        if (!dr) return;
+        if (k === 'h') dr.h = (dr.h + dir + 24) % 24;
+        if (k === 'mi') dr.mi = (dr.mi + dir + 60) % 60;
+        if (k === 'd') { const m = dim(dr.y, dr.mo); dr.d = ((dr.d - 1 + dir + m) % m) + 1; }
+        if (k === 'mo') dr.mo = (dr.mo + dir + 12) % 12;
+        if (k === 'y') dr.y = Math.max(1970, Math.min(2100, dr.y + dir));
+        dr.d = Math.min(dr.d, dim(dr.y, dr.mo));
+        paint();
+      }
+      const chev = (x, y, up) => `<path d="M${x - 11} ${y + (up ? 5 : -5)} L${x} ${y + (up ? -6 : 6)} L${x + 11} ${y + (up ? 5 : -5)}" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>`;
+      function build() {
+        let h = `<rect width="880" height="576" rx="130" fill="#171717"/><rect x="18" y="18" width="844" height="540" rx="114" fill="#9E9E9E"/>`;
+        h += `<g class="pb" id="pb-auto" tabindex="0" role="button"><rect x="265" y="44" width="170" height="60" rx="30"/><text x="350" y="74">Auto</text></g>`;
+        h += `<g class="pb" id="pb-manual" tabindex="0" role="button"><rect x="445" y="44" width="170" height="60" rx="30"/><text x="530" y="74">Manual</text></g>`;
+        COLS.forEach(c => {
+          h += `<text x="${c.x}" y="150" font-size="22" font-weight="300" fill="#000" fill-opacity=".55" text-anchor="middle">${c.cap}</text>`;
+          h += `<g class="sbtn" data-k="${c.k}" data-d="1" tabindex="0" role="button" aria-label="${c.cap} up"><circle cx="${c.x}" cy="200" r="30"/>${chev(c.x, 200, true)}<circle cx="${c.x}" cy="200" r="42" fill="transparent"/></g>`;
+          h += `<g class="val" data-k="${c.k}" tabindex="0" role="spinbutton" aria-label="${c.cap}"><rect x="${c.x - 56}" y="238" width="112" height="76" rx="26"/><text id="v-${c.k}" x="${c.x}" y="276" font-size="${c.k === 'y' ? 46 : 52}" font-weight="300" fill="#000" text-anchor="middle" dominant-baseline="central" pointer-events="none"></text></g>`;
+          h += `<g class="sbtn" data-k="${c.k}" data-d="-1" tabindex="0" role="button" aria-label="${c.cap} down"><circle cx="${c.x}" cy="352" r="30"/>${chev(c.x, 352, false)}<circle cx="${c.x}" cy="352" r="42" fill="transparent"/></g>`;
+        });
+        h += `<text x="197" y="272" font-size="52" font-weight="300" fill="#000" text-anchor="middle" dominant-baseline="central" pointer-events="none">:</text>`;
+        h += `<g class="pb" id="pb-cancel" tabindex="0" role="button"><rect x="255" y="440" width="170" height="60" rx="30"/><text x="340" y="470">Cancel</text></g>`;
+        h += `<g class="pb" id="pb-apply" tabindex="0" role="button"><rect x="455" y="440" width="170" height="60" rx="30"/><text x="540" y="470">Apply</text></g>`;
+        svg.innerHTML = h;
+      }
+      function paint() { COLS.forEach(c => { svg.querySelector('#v-' + c.k).textContent = c.f(dr[c.k]); }); }
+      function openSet() {
+        const n = now(); dr = { h: n.getHours(), mi: n.getMinutes(), d: n.getDate(), mo: n.getMonth(), y: n.getFullYear() };
+        build(); paint(); svg.querySelector(mode === 'auto' ? '#pb-auto' : '#pb-manual').classList.add('sel'); pop.classList.add('open'); pop.setAttribute('aria-hidden', 'false');
+      }
+      function useAuto() { offset = 0; setMode('auto'); tick(); closeSet(); }
+      function pickManual() { svg.querySelector('#pb-auto').classList.remove('sel'); svg.querySelector('#pb-manual').classList.add('sel'); }
+      function closeSet() { pop.classList.remove('open'); pop.setAttribute('aria-hidden', 'true'); stopRep(); }
+      function apply() {
+        offset = new Date(dr.y, dr.mo, dr.d, dr.h, dr.mi, 0).getTime() - Date.now();
+        setMode('set'); tick(); closeSet();
+      }
+
+      // hold-to-repeat on the arrows
+      let rt = null, ri = null;
+      function stopRep() { clearTimeout(rt); clearInterval(ri); rt = ri = null; }
+      svg.addEventListener('pointerdown', e => {
+        const b = e.target.closest('.sbtn'), v = e.target.closest('.val');
+        if (b) {
+          const k = b.dataset.k, d = +b.dataset.d; step(k, d);
+          rt = setTimeout(() => { ri = setInterval(() => step(k, d), 90); }, 420);
+        } else if (v) {
+          drag = { k: v.dataset.k, y: e.clientY, acc: 0 }; v.setPointerCapture(e.pointerId);
+        } else if (e.target.closest('#pb-auto')) useAuto();
+        else if (e.target.closest('#pb-manual')) pickManual();
+        else if (e.target.closest('#pb-apply')) apply();
+        else if (e.target.closest('#pb-cancel')) closeSet();
+      });
+      let drag = null;
+      svg.addEventListener('pointermove', e => {
+        if (!drag) return;
+        const px = svg.getBoundingClientRect().width / 880 * 46;   // one step per ~46 svg units of drag
+        drag.acc += drag.y - e.clientY; drag.y = e.clientY;
+        while (Math.abs(drag.acc) >= px) { step(drag.k, drag.acc > 0 ? 1 : -1); drag.acc -= Math.sign(drag.acc) * px; }
+      });
+      ['pointerup', 'pointercancel', 'pointerleave'].forEach(t => svg.addEventListener(t, () => { stopRep(); if (t !== 'pointerleave') drag = null; }));
+      svg.addEventListener('wheel', e => {
+        e.preventDefault();
+        const r = svg.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * 880;
+        const c = COLS.reduce((a, b) => Math.abs(b.x - x) < Math.abs(a.x - x) ? b : a);
+        step(c.k, e.deltaY < 0 ? 1 : -1);
+      }, { passive: false });
+      svg.addEventListener('keydown', e => {
+        const t = e.target;
+        if (t.classList.contains('val')) {
+          if (e.key === 'ArrowUp') { e.preventDefault(); step(t.dataset.k, 1); }
+          if (e.key === 'ArrowDown') { e.preventDefault(); step(t.dataset.k, -1); }
+        } else if (t.classList.contains('sbtn') && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); step(t.dataset.k, +t.dataset.d); }
+        else if ((t.id === 'pb-auto' || t.id === 'pb-manual') && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); t.id === 'pb-auto' ? useAuto() : pickManual(); }
+        else if (t.id === 'pb-apply' && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); apply(); }
+        else if (t.id === 'pb-cancel' && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); closeSet(); }
+      });
+      pop.addEventListener('click', e => { if (e.target === pop) closeSet(); });
+      addEventListener('keydown', e => { if (e.key === 'Escape' && pop.classList.contains('open')) { e.stopImmediatePropagation(); closeSet(); } }, true);
+    })();
+
+    (() => {
+      const g = id => document.getElementById(id), pop = g('calPop'), grid = g('calGrid'), note = g('calNote'), clockEl = g('clock');
+      let shown = new Date(), days = { dates: [], scores: {} }, last = null;
+      const noteFor = d => {
+        const sc = days.scores[d];
+        if (sc) return '<b>' + pretty(d) + ' \u00b7 ' + sc.score + '/100</b><br>' + (sc.note ? sc.note.replace(/[<>&]/g, '') : 'scored when the session was closed');
+        if (days.dates.includes(d) || window.tlAll.some(r => recDate(r) === d)) return '<b>' + pretty(d) + '</b><br>entries logged \u00b7 scored when you close the session';
+        return '<b>' + pretty(d) + '</b><br>nothing logged';
+      };
+      function draw() {
+        const y = shown.getFullYear(), m = shown.getMonth(), first = new Date(y, m, 1), lead = (first.getDay() + 6) % 7, today = clockDate();
+        g('calMon').textContent = MONF[m] + ' ' + y;
+        const logged = new Set([...days.dates, ...window.tlAll.map(recDate)].filter(Boolean));
+        let h = '';
+        for (let i = 0; i < 42; i++) {
+          const d = new Date(y, m, 1 - lead + i), k = ymdOf(d), sc = days.scores[k];
+          h += '<button type="button" class="cd' + (d.getMonth() !== m ? ' out' : '') + (k === today ? ' today' : '') + (k === window.viewDate ? ' sel' : '') + (sc ? ' sc' : '') + (logged.has(k) ? ' has' : '') + '" data-d="' + k + '"'
+            + (sc ? ' style="background:' + scoreCol(sc.score) + '"' : '') + ' aria-label="' + pretty(k) + (sc ? ', health ' + sc.score + ' of 100' : '') + '">' + d.getDate() + '</button>';
+        }
+        grid.innerHTML = h;
+        note.innerHTML = noteFor(window.viewDate || today);
+      }
+      async function open() {
+        shown = parseYmd(window.viewDate || clockDate()); shown.setDate(1);
+        draw(); pop.classList.add('open'); pop.setAttribute('aria-hidden', 'false');
+        setTimeout(() => g('calToday').focus(), 60);
+        const load = async () => { const r = await fetch('/api/days', { headers: { 'x-sid': SID } }); if (r.ok) { days = await r.json(); if (pop.classList.contains('open')) draw(); } };
+        try { await load(); } catch { }
+        // days that only have the instant estimate: ask the model to score them now (not only when the session closes), then recolour
+        if (Object.values(days.scores).some(s => s.pending)) {
+          note.innerHTML = '<b>scoring\u2026</b><br>the model is rating your logged days';
+          try {
+            const mName = window.getModelName ? window.getModelName() : '';   // model lives inside the slide-3 closure, read it through this getter
+            await fetch('/api/session/score', { method: 'POST', headers: JSONH, body: JSON.stringify({ model: mName }) });
+            await load();
+          } catch { }
+          note.innerHTML = noteFor(window.viewDate || clockDate());
+        }
+      }
+      window.openCalendar = open;
+      const close = () => { pop.classList.remove('open'); pop.setAttribute('aria-hidden', 'true'); clockEl.focus && clockEl.focus({ preventScroll: true }); };
+      const pick = k => { window.setViewDate(k); close(); };
+
+      clockEl.setAttribute('tabindex', '0'); clockEl.setAttribute('role', 'button'); clockEl.setAttribute('aria-label', 'Open calendar');
+      clockEl.addEventListener('click', e => { if (e.target.closest('#clk-gear')) return; open(); });   // the gear keeps opening the set-time popup
+      clockEl.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && !e.target.closest('#clk-gear')) { e.preventDefault(); open(); } });
+      g('calPrev').onclick = () => { shown.setMonth(shown.getMonth() - 1); draw(); };
+      g('calNext').onclick = () => { shown.setMonth(shown.getMonth() + 1); draw(); };
+      g('calToday').onclick = () => pick(clockDate());
+      grid.addEventListener('click', e => { const b = e.target.closest('.cd'); if (b) pick(b.dataset.d); });
+      grid.addEventListener('pointerover', e => { const b = e.target.closest('.cd'); if (b && b.dataset.d !== last) { last = b.dataset.d; note.innerHTML = noteFor(last); } });
+      grid.addEventListener('pointerleave', () => { last = null; note.innerHTML = noteFor(window.viewDate || clockDate()); });
+      pop.addEventListener('pointerdown', e => { if (e.target === pop) close(); });
+      addEventListener('keydown', e => { if (e.key === 'Escape' && pop.classList.contains('open')) { e.stopPropagation(); close(); } }, true);
+    })();
+    if (!window.viewDate) window.setViewDate(clockDate());
+
+    // ---------- Daily refresh: when the app clock passes midnight (or the PC wakes up on a new day) the timeline moves to the new day ----------
+    (() => {
+      let today = clockDate();
+      const roll = () => {
+        const now = clockDate(); if (now === today) return;
+        const following = window.viewDate === today;                       // only move if the user was looking at "today"
+        today = now;
+        fetch('/api/session/score', { method: 'POST', headers: JSONH, body: '{}' }).catch(() => { });   // score the finished day in the background
+        if (following) window.setViewDate(now);
+        else { renderTlDate(window.viewDate); }
+      };
+      setInterval(roll, 10000);
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) roll(); });
+      addEventListener('focus', roll);
+    })();
+
+  </script>
+  <script>
+    // ======================================================================
+    // 5. WINDOW CHROME: Electron controls, bezel open/close animation
+    // ======================================================================
+
+    // ---------- Frameless Window Button Controls (Electron IPC) ----------
+    (() => {
+      const isElectron = typeof window !== 'undefined' && window.process && window.process.type;
+      const minBtn = document.getElementById('btnMin');
+      const maxBtn = document.getElementById('btnMax');
+      const closeBtn = document.getElementById('btnClose');
+
+      if (isElectron) {
+        const { ipcRenderer } = require('electron');
+        if (minBtn) minBtn.onclick = () => ipcRenderer.send('win-min');
+        if (maxBtn) maxBtn.onclick = () => ipcRenderer.send('win-max');
+        if (closeBtn) closeBtn.onclick = () => ipcRenderer.send('win-close');
+        ipcRenderer.on('ask-save', async () => {
+          let ok = true;
+          try { ok = await window.askSave(false, true); } catch { }
+          if (ok) {
+            try { await window.closeSession(true); } catch { }
+            try { if (window.playBezelClosing) await window.playBezelClosing(); } catch { }
+            ipcRenderer.send('save-done');
+          }
+        });
+      } else {
+        if (closeBtn) {
+          closeBtn.onclick = async () => {
+            let ok = true;
+            try { ok = await window.askSave(false, true); } catch { }
+            if (ok) {
+              try { await window.closeSession(true); } catch { }
+              try { if (window.playBezelClosing) await window.playBezelClosing(); } catch { }
+              try { window.close(); } catch { }
+            }
+          };
+        }
+      }
+    })();
+
+    // ---------- Window Bezel Opening & Reverse Closing Animations ----------
+    (() => {
+      const stage = document.getElementById('stage');
+      const bezel = document.getElementById('bezel');
+      if (!stage || !bezel) return;
+
+      let openTimer = null, closeTimer = null, lastOpenTime = 0;
+
+      function playBezelOpening() {
+        const now = Date.now();
+        if (now - lastOpenTime < 200) return; // Debounce double-trigger (rAF + Electron win-show)
+        lastOpenTime = now;
+        if (openTimer) clearTimeout(openTimer);
+        if (closeTimer) clearTimeout(closeTimer);
+        stage.classList.remove('bezel-closing');
+        stage.classList.remove('bezel-opening');
+        void stage.offsetWidth; // Force synchronous reflow so keyframes restart cleanly from 0%
+        stage.classList.add('bezel-opening');
+
+        // Total animation budget:
+        //   Bezel rings:  rect5 ends at 0.32+0.32 = 0.64s
+        //   UI bloom:     starts 0.50s, lasts 0.34s → ends 0.84s
+        //   Box bloom:    last box at 0.66+0.32 = 0.98s
+        // Remove class at 1050ms so all animations complete fully before class is stripped
+        openTimer = setTimeout(() => {
+          stage.classList.remove('bezel-opening');
+        }, 1050);
+      }
+
+      function playBezelClosing() {
+        return new Promise(resolve => {
+          if (openTimer) clearTimeout(openTimer);
+          if (closeTimer) clearTimeout(closeTimer);
+          stage.classList.remove('bezel-opening');
+          stage.classList.remove('bezel-closing');
+          void stage.offsetWidth; // Force synchronous reflow
+          stage.classList.add('bezel-closing');
+
+          let resolved = false;
+          const finish = () => {
+            if (resolved) return;
+            resolved = true;
+            resolve();
+          };
+
+          // Closing: rect1 (white) collapses last at 0.22+0.26 = ~0.48s
+          const rect1 = bezel.querySelector('rect:nth-child(1)');
+          if (rect1) {
+            rect1.addEventListener('animationend', finish, { once: true });
+          }
+          // Failsafe: resolve at 550ms if animationend doesn't fire
+          closeTimer = setTimeout(finish, 550);
+        });
+      }
+
+      window.playBezelOpening = playBezelOpening;
+      window.replayBezelOpening = playBezelOpening;
+      window.playBezelClosing = playBezelClosing;
+
+      // Double rAF ensures the browser compositor has painted the window before the animation starts
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          playBezelOpening();
+        });
+      });
+
+      // Electron window show / restore IPC event
+      try {
+        if (typeof window !== 'undefined' && window.process && window.process.type) {
+          const { ipcRenderer } = require('electron');
+          ipcRenderer.on('win-show', () => playBezelOpening());
+        }
+      } catch { }
+
+      // Keyboard test triggers:
+      // F8 or Alt+B: Replay Opening animation
+      // F9 or Alt+C: Preview Reverse Closing animation (and loop back open after 500ms)
+      addEventListener('keydown', async e => {
+        if (e.key === 'F8' || (e.altKey && (e.key === 'b' || e.key === 'B'))) {
+          playBezelOpening();
+        } else if (e.key === 'F9' || (e.altKey && (e.key === 'c' || e.key === 'C'))) {
+          await playBezelClosing();
+          setTimeout(() => {
+            stage.classList.remove('bezel-closing');
+            playBezelOpening();
+          }, 500);
+        }
+      });
+    })();
+
+  </script>
+  <script>
+    // ======================================================================
+    // 6. SERVER SYNC (loads last): day-score debounce, timeline hook, hydration
+    // ======================================================================
+
+    let scoreDebounceT = 0;
+    const scheduleDayScore = () => {
+      clearTimeout(scoreDebounceT);
+      scoreDebounceT = setTimeout(() => {
+        const mName = window.getModelName ? window.getModelName() : '';   // model lives inside the slide-3 closure, read it through this getter
+        fetch('/api/session/score', { method: 'POST', headers: JSONH, body: JSON.stringify({ model: mName }) }).catch(() => { });
+      }, 3000);
+    };
+    window.tlHook = (op, r) => {
+      scheduleDayScore();
+      const del = () => fetch('/api/records/' + r.id, { method: 'DELETE', headers: { 'x-sid': SID } });
+      const add = () => fetch('/api/records', { method: 'POST', headers: JSONH, body: JSON.stringify(r) });
+      return (op === 'add' ? add() : op === 'upd' ? del().catch(() => { }).then(add) : del()).catch(() => { });
+    };
+    (async () => {
+      try {
+        const s = await (await fetch('/api/state', { headers: { 'x-sid': SID } })).json(), p = s.profile;
+        hydrating = true;
+        if (p) {
+          if (p.age != null) setWheel('age', p.age);
+          const g = ['male', 'female', 'other'].indexOf(p.gender); if (g > -1) setWheel('gender', g);
+          if (p.weight_kg) setWheel('weight', Math.round(p.weight_kg));
+          if (p.height_cm) setWheel('height', Math.round(p.height_cm));
+          [['conditions', p.conditions], ['history', p.medical_history]].forEach(([id, v]) => { if (v) document.getElementById(id).textContent = v; });
+        }
+        window.tlAll = (s.records || []).slice(); setViewDate(clockDate());
+        chatHydrate(s.messages || []); setModels(s.models || []);
+        if (window.initThreads) window.initThreads(s.threads || [], s.activeThreadId);
+        setTimeout(() => { hydrating = false; }, 600);
+      } catch (e) { hydrating = false; }
+    })();
+  </script>
+
+  <script>
+    // Title pills: a thin shine on the ring stays on the ring point nearest the cursor, and the back gradient sits under the cursor.
+    // With no cursor in the window the shine drifts round the ring very slowly.
+    (() => {
+      const stage = document.getElementById('stage');
+      const pills = ['title', 'title2', 'title3'].map(id => document.getElementById(id)).filter(Boolean);
+      const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      let px = 0, py = 0, inside = false, last = performance.now();
+      // Scheduling: a permanent requestAnimationFrame loop wakes the renderer 60 times a second even when it draws nothing (~4% CPU idle).
+      // Now: pointer moving on the window -> frame-rate loop; no pointer -> 10 Hz timer drift for IDLE_SLEEP ms after the last input, then fully asleep.
+      const IDLE_SLEEP = 8000;      // ms of drift after the last input (raise for a longer idle shine, 0 = never drift)
+      let raf = 0, tmr = 0, lastInput = performance.now(), settled = false;
+      const ph = new Map(pills.map(p => [p, 0]));        // idle phase
+      const sm = new Map();                              // smoothed light point per pill
+      function wake() {
+        lastInput = performance.now(); settled = false;
+        if (!raf && !tmr && !document.hidden) { last = performance.now(); schedule(); }
+      }
+      function schedule() {
+        if (document.hidden || settled || !document.hasFocus()) return;           // hidden / unfocused window, or pointer resting with the light in place: nothing to draw
+        if (inside) raf = requestAnimationFrame(run);
+        else if (performance.now() - lastInput < IDLE_SLEEP) tmr = setTimeout(run, 100);
+      }
+      function run() { raf = tmr = 0; frame(performance.now()); schedule(); }
+      addEventListener('pointermove', e => { px = e.clientX; py = e.clientY; inside = true; wake(); }, { passive: true });
+      document.addEventListener('pointerleave', () => { inside = false; wake(); });
+      for (const ev of ['pointerdown', 'keydown', 'wheel', 'focus']) addEventListener(ev, wake, { passive: true });
+      document.addEventListener('visibilitychange', wake);
+      new MutationObserver(wake).observe(stage, { attributes: true, attributeFilter: ['class'] });   // slide switch -> another pill is active
+      const activePill = () => stage.classList.contains('view2') ? pills[1] : stage.classList.contains('view3') ? pills[2] : pills[0];
+      const put = (p, k, v) => { const c = p.__sc || (p.__sc = {}); if (c[k] !== v) { c[k] = v; p.style.setProperty(k, v); } };   // only touch the DOM when a value really changed
+      function frame(now) {
+        const dt = Math.min(inside ? 64 : 250, now - last); last = now;
+        const p = activePill(); if (!p) return;
+        const r = p.getBoundingClientRect(); if (!r.width) return;
+        const k = r.width / p.offsetWidth, w = p.offsetWidth, h = p.offsetHeight, hw = w / 2, hh = h / 2;
+        let tx, ty, la, gx, gy, o;
+        if (inside) {
+          const dx = (px - r.left) / k - hw, dy = (py - r.top) / k - hh;       // cursor relative to the pill centre
+          if (Math.abs(dx) > hw || Math.abs(dy) > hh) { tx = Math.max(-hw, Math.min(hw, dx)); ty = Math.max(-hh, Math.min(hh, dy)); }
+          else { const e = [hw - Math.abs(dx), hh - Math.abs(dy)]; if (e[0] < e[1]) { tx = Math.sign(dx || 1) * hw; ty = dy; } else { tx = dx; ty = Math.sign(dy || 1) * hh; } }
+          const dist = Math.hypot(dx - tx, dy - ty);
+          la = .95 - .45 * Math.min(1, dist / 260);
+          gx = Math.max(-hw, Math.min(hw, dx)); gy = Math.max(-hh, Math.min(hh, dy));
+          o = .28 + .3 * Math.max(0, 1 - dist / 180);
+        } else {
+          if (!calm) ph.set(p, ph.get(p) + dt * Math.PI * 2 / 28000);              // one turn in 28 s
+          const a = ph.get(p), ux = Math.sin(a), uy = -Math.cos(a), s = Math.min(hw / Math.max(1e-3, Math.abs(ux)), hh / Math.max(1e-3, Math.abs(uy)));
+          tx = ux * s; ty = uy * s; la = .8; gx = 0; gy = 0; o = .28;
+        }
+        let q = sm.get(p); if (!q) { q = { x: tx, y: ty, gx, gy, o, la }; sm.set(p, q); }
+        const f = 1 - Math.exp(-dt / 70);
+        const gap = Math.abs(tx - q.x) + Math.abs(ty - q.y) + Math.abs(gx - q.gx) + Math.abs(gy - q.gy);
+        q.x += (tx - q.x) * f; q.y += (ty - q.y) * f; q.gx += (gx - q.gx) * f; q.gy += (gy - q.gy) * f; q.o += (o - q.o) * f; q.la += (la - q.la) * f;
+        if (inside && gap < 0.05) settled = true;                                 // pointer resting and light arrived: stop until the next input
+        put(p, '--lx', (q.x + hw).toFixed(1) + 'px'); put(p, '--ly', (q.y + hh).toFixed(1) + 'px'); put(p, '--la', q.la.toFixed(2));
+        put(p, '--mx', (q.gx + hw + 8).toFixed(1) + 'px'); put(p, '--my', (q.gy + hh + 8).toFixed(1) + 'px'); put(p, '--o', q.o.toFixed(2));
+      }
+      wake();
+    })();
+  </script>
+</body>
+
+</html>
