@@ -432,3 +432,111 @@ async function synthesizeSpeech(text, options = {}) {
       let e = '';
       p.stderr.on('data', d => e = (e + d).slice(-800));
       p.on('error', rej);
+      p.on('close', code => code === 0 ? res() : rej(new Error(e.trim() || 'kokoro exit ' + code)));
+    });
+
+    const data = readFileSync(tmpOut);
+    return { audio: data.toString('base64'), mime: 'audio/wav', sample_rate: 24000 };
+  } finally {
+    try { unlinkSync(tmpOut); } catch { }
+  }
+}
+
+// ---------- context window + reply limit: small by default, grown only when the request needs it ----------
+const REPLY_DEFAULT = 400, REPLY_MAX = 5000, CTX_MIN = 4096, CTX_FALLBACK = 8192;
+const LONG_ASK = /\b(detail(ed|s)?|in[- ]depth|step[- ]by[- ]step|full|complete|comprehensive|thorough|plan|schedule|routine|program|meal[- ]?prep|menu|report|breakdown|weekly|week|explain)\b/i;
+async function budgets(model, messages, { think, message, files, images, contextLength }) {
+  const modelNative = (await modelInfo({ name: model })).ctx || CTX_FALLBACK;
+  const userCtx = Number(contextLength) || 0;
+  const maxCtx = userCtx > 0 ? userCtx : modelNative;
+  const promptTok = Math.ceil(messages.reduce((n, m) => n + (m.content || '').length, 0) / 3) + 600 * (images?.length || 0);   // ~3 chars/token = safe over-estimate
+  let predict = think || files?.length || LONG_ASK.test(message) ? REPLY_MAX : REPLY_DEFAULT;   // up to 5k only when needed
+  const ctx = userCtx > 0 ? userCtx : Math.min(maxCtx, Math.max(CTX_MIN, Math.ceil((promptTok + predict + 256) / 1024) * 1024));   // grows only if prompt + reply need it
+  predict = Math.max(256, Math.min(predict, ctx - promptTok - 256));
+  return { num_ctx: ctx, num_predict: predict };
+}
+
+const app = Fastify({ bodyLimit: 64 * 1024 * 1024 });
+
+await app.register(cors, {
+  origin: true,
+  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS']
+});
+
+const studio = await registerStudio(app, { mongo, OLLAMA, here, port: +process.env.PORT || 3000 });
+
+app.addContentTypeParser('application/json', { parseAs: 'string' }, (req, body, done) => {
+  if (!body || !body.trim()) return done(null, {});
+  try {
+    done(null, JSON.parse(body));
+  } catch (err) {
+    err.statusCode = 400;
+    done(err, undefined);
+  }
+});
+
+app.get('/', (req, reply) => reply.type('text/html').send(readFileSync(join(here, 'public', 'index.html'))));
+
+app.get('/fonts/:file', (req, reply) => {
+  const file = req.params.file;
+  if (!/^[\w.-]+$/.test(file)) return reply.code(400).send('bad font request');
+  const fontPath = join(here, 'public', 'fonts', file);
+  if (!existsSync(fontPath)) return reply.code(404).send('font not found');
+  const ext = file.split('.').pop().toLowerCase();
+  const mime = ext === 'woff2' ? 'font/woff2' : 'application/octet-stream';
+  reply.header('Cache-Control', 'public, max-age=31536000, immutable');
+  return reply.type(mime).send(readFileSync(fontPath));
+});
+
+app.get('/public/:file', (req, reply) => {
+  const file = req.params.file;
+  if (!/^[\w.-]+$/.test(file)) return reply.code(400).send('bad request');
+  const p = join(here, 'public', file);
+  if (!existsSync(p)) return reply.code(404).send('not found');
+  const ext = file.split('.').pop().toLowerCase();
+  const mime = ext === 'svg' ? 'image/svg+xml' : ext === 'png' ? 'image/png' : ext === 'ico' ? 'image/x-icon' : ext === 'html' ? 'text/html' : 'application/octet-stream';
+  return reply.type(mime).send(readFileSync(p));
+});
+
+app.get('/favicon.ico', (req, reply) => {
+  const p = join(here, 'public', 'GC_logo.svg');
+  if (existsSync(p)) return reply.type('image/svg+xml').send(readFileSync(p));
+  return reply.code(404).send();
+});
+
+app.get('/api/state', async req => {
+  const sid = sidOf(req);
+  const [profile, recs, allThreads, tags] = await Promise.all([
+    profiles.findOne({ _id: sid }),
+    records.find({ profileId: sid }).sort({ createdAt: 1 }).toArray(),
+    threads.find({ profileId: sid }).sort({ updatedAt: -1 }).toArray(),
+    fetch(OLLAMA + '/api/tags').then(r => r.json()).catch(() => ({ models: [] }))
+  ]);
+  recs.forEach(r => { const d = dateOf(r); if (d) r.date = d; });
+  let initialMessages = [];
+  const activeThread = allThreads[0] || null;
+  if (activeThread) {
+    const msgs = await messages.find({ threadId: activeThread._id }).sort({ createdAt: 1 }).toArray();
+    initialMessages = msgs.map(m => ({ role: m.role, content: m.content, attachments: m.attachments, model: m.model, ts: m.createdAt }));
+  }
+  return {
+    profile,
+    records: recs,
+    threads: allThreads.map(t => ({ id: t._id, title: t.title, date: t.date, model: t.model, updatedAt: t.updatedAt })),
+    activeThreadId: activeThread?._id || null,
+    messages: initialMessages,
+    models: await Promise.all((tags.models || []).map(modelInfo))
+  };
+});
+
+app.put('/api/profile', async req => {
+  const sid = sidOf(req);
+  const p = pick(req.body || {}, ['age', 'gender', 'weight_kg', 'height_cm', 'conditions', 'medical_history']);
+  for (const k of ['conditions', 'medical_history']) if (typeof p[k] === 'string') p[k] = p[k].trim();
+  if (!Object.values(p).some(v => v !== null && v !== undefined && v !== '')) return { ok: true, skipped: true };
+  p.bmi = p.weight_kg && p.height_cm ? Math.round(p.weight_kg / (p.height_cm / 100) ** 2 * 10) / 10 : null;
+  await touch(sid);
+  await profiles.updateOne({ _id: sid }, { $set: { ...p, updatedAt: new Date() } }, { upsert: true });
+  return { ok: true };
+});
+
