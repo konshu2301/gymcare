@@ -866,3 +866,111 @@ Rules:
     });
     const j = await r.json();
     return { tip: j.message?.content ?? null, model: tipModel };
+  } catch { return { tip: null }; }
+});
+
+// Chat: build fresh context from Mongo, stream the reply, save both turns after it finishes
+app.post('/api/transcribe', async (req, reply) => {
+  const a = req.body?.audio;
+  const model = req.body?.model || null;
+  if (!a?.data) return reply.code(400).send({ error: 'audio required' });
+  try { return { text: await transcribe(a, model) }; }
+  catch (e) { return reply.code(500).send({ error: /ENOENT/.test(e.message) ? 'python not found (set WHISPER_PYTHON)' : e.message }); }
+});
+
+// Text-to-Speech: Kokoro-82M ONNX
+app.post('/api/tts', async (req, reply) => {
+  const { text, voice, speed, lang } = req.body || {};
+  if (!text || !text.trim()) return reply.code(400).send({ error: 'text required' });
+  try {
+    const out = await synthesizeSpeech(text, { voice, speed, lang });
+    return out;
+  } catch (e) {
+    return reply.code(500).send({ error: e.message });
+  }
+});
+
+app.get('/api/tts/voices', async () => {
+  return {
+    voices: kokoroAvailableVoices.length ? kokoroAvailableVoices : [
+      'af_sarah', 'af_bella', 'af_heart', 'af_nicole', 'af_sky',
+      'am_adam', 'am_michael', 'bf_emma', 'bf_isabella', 'bm_george', 'bm_lewis'
+    ],
+    default: 'af_sarah'
+  };
+});
+
+async function autoTitleThread(threadId, userMessage, model) {
+  try {
+    const thread = await threads.findOne({ _id: threadId });
+    if (!thread || (thread.title && thread.title !== 'New Conversation' && thread.title !== 'Health & Fitness Coaching' && !thread.title.startsWith('Daily Check-in ·') && !thread.title.startsWith('Check-in:'))) return;
+    const res = await fetch(OLLAMA + '/api/chat', {
+      method: 'POST',
+      headers: JSONH,
+      body: JSON.stringify({
+        model: model || 'gemma3:1b',
+        stream: false,
+        options: { temperature: 0.3, num_predict: 20 },
+        messages: [
+          { role: 'system', content: 'Output a concise 3-5 word title summarizing the user question or topic. Plain text only, no quotes, no period.' },
+          { role: 'user', content: userMessage.slice(0, 250) }
+        ]
+      }),
+      signal: AbortSignal.timeout(10000)
+    });
+    if (!res.ok) return;
+    const j = await res.json();
+    const title = (j.message?.content || '').replace(/["'\n.]/g, '').trim().slice(0, 45);
+    if (title && title.length >= 3 && !/error/i.test(title)) {
+      await threads.updateOne({ _id: threadId }, { $set: { title } });
+    }
+  } catch { }
+}
+
+app.post('/api/chat', async (req, reply) => {
+  const { message, model, think, images, files, audio, clock, tz, viewDate, threadId: requestedThreadId, contextLength } = req.body || {};
+  if (!message?.trim() || !model) return reply.code(400).send({ error: 'message and model required' });
+  const sid = sidOf(req);
+
+  // 1. Determine active thread
+  let thread = requestedThreadId ? await threads.findOne({ _id: requestedThreadId, profileId: sid }) : null;
+  if (!thread) {
+    const s = await sessions.findOne({ _id: sid });
+    const expiresAt = s?.saved ? undefined : new Date(Date.now() + KEEP_MS);
+    const newThreadId = requestedThreadId || randomUUID();
+    const defaultTitle = isYmd(viewDate) ? `Daily Check-in · ${viewDate}` : 'Health & Fitness Coaching';
+    thread = {
+      _id: newThreadId,
+      profileId: sid,
+      title: defaultTitle,
+      date: isYmd(viewDate) ? viewDate : null,
+      model,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      ...(expiresAt ? { expiresAt } : {})
+    };
+    await threads.insertOne(thread);
+  }
+
+  const threadId = thread._id;
+
+  // 2. Fetch profile, records, 7-day recent scores, and thread history
+  const [p, recs, recentScores, rawHistory] = await Promise.all([
+    profiles.findOne({ _id: sid }),
+    records.find({ profileId: sid }).toArray(),
+    dayscores.find({ profileId: sid }).sort({ date: -1 }).limit(7).toArray(),
+    messages.find({ threadId }).sort({ createdAt: -1 }).limit(10).toArray()
+  ]);
+
+  const logDate = isYmd(viewDate) ? viewDate : (thread.date || null);
+  const dayRecs = logDate ? recs.filter(r => dateOf(r) === logDate) : recs;
+  const history = rawHistory.reverse().map(({ role, content }) => ({ role, content }));
+
+  let content = message;
+  for (const f of files || []) content += `\n\n[File: ${f.name}]\n${String(f.text).slice(0, 20000)}`;
+  for (const a of audio || []) content += `\n\n[Voice note transcript: ${await transcribe(a).then(t => t || 'no speech heard', () => 'transcription failed')}]`;
+  const attachments = [...(files || []).map(f => f.name), ...(images || []).map(() => 'image'), ...(audio || []).map(() => 'voice note')];
+
+  const contextStr = buildContext(p, dayRecs, logDate, recentScores, thread);
+  const limits = await budgets(model, [...history, { role: 'user', content }], { think, message, files, images, contextLength });
+
