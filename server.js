@@ -757,3 +757,112 @@ app.get('/api/threads', async req => {
 app.post('/api/threads', async req => {
   const sid = sidOf(req);
   const title = String(req.body?.title || '').trim().slice(0, 60) || 'New Conversation';
+  const date = isYmd(req.body?.date) ? req.body.date : null;
+  const model = typeof req.body?.model === 'string' ? req.body.model.trim() : null;
+  const threadId = randomUUID();
+  const s = await sessions.findOne({ _id: sid });
+  const expiresAt = s?.saved ? undefined : new Date(Date.now() + KEEP_MS);
+  const thread = {
+    _id: threadId,
+    profileId: sid,
+    title,
+    date,
+    model,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    ...(expiresAt ? { expiresAt } : {})
+  };
+  await touch(sid);
+  await threads.insertOne(thread);
+  return { ok: true, thread: { id: threadId, title, date, model } };
+});
+
+app.get('/api/threads/:id', async (req, reply) => {
+  const sid = sidOf(req);
+  const thread = await threads.findOne({ _id: req.params.id, profileId: sid });
+  if (!thread) return reply.code(404).send({ error: 'thread not found' });
+  const msgs = await messages.find({ threadId: req.params.id }).sort({ createdAt: 1 }).toArray();
+  return {
+    thread: { id: thread._id, title: thread.title, date: thread.date, model: thread.model },
+    messages: msgs.map(m => ({ role: m.role, content: m.content, attachments: m.attachments, model: m.model, ts: m.createdAt }))
+  };
+});
+
+app.delete('/api/threads/:id', async (req, reply) => {
+  const sid = sidOf(req);
+  await Promise.all([
+    threads.deleteOne({ _id: req.params.id, profileId: sid }),
+    messages.deleteMany({ threadId: req.params.id, profileId: sid })
+  ]);
+  return { ok: true };
+});
+
+
+
+// calendar data: dates that have entries + health score (0 orange .. 100 green) per date
+app.get('/api/days', async req => {
+  const sid = sidOf(req);
+  const [rs, sc, p] = await Promise.all([records.find({ profileId: sid }).toArray(), dayscores.find({ profileId: sid }).toArray(), profiles.findOne({ _id: sid })]);
+  const byDate = new Map();
+  for (const r of rs) { const d = dateOf(r); if (d) (byDate.get(d) || byDate.set(d, []).get(d)).push(r); }
+  const saved = new Map(sc.map(x => [x.date, x]));
+  const scores = {};
+  for (const [d, list] of byDate) {
+    const x = saved.get(d), sig = list.map(r => r.id).sort().join(',');
+    // a day with entries is always coloured: the model's score when it is up to date, else an instant estimate from the numbers (pending) until the model has scored it
+    scores[d] = x && x.sig === sig ? { score: x.score, note: x.note } : { score: heuristicScore(dayTotals(list), p), note: 'quick estimate from the numbers, the model is still scoring', pending: true };
+  }
+  return { dates: [...byDate.keys()].sort(), scores };
+});
+
+// Saved profiles for the dropdown on slide 1 (picking one reopens the app on that session id)
+app.get('/api/profiles', async () => {
+  const list = await sessions.find({ saved: true }, { projection: { name: 1, savedAt: 1 } }).sort({ savedAt: -1 }).toArray();
+  const ids = list.map(x => x._id);
+  const withThreadChat = await threads.find({ profileId: { $in: ids } }, { projection: { profileId: 1 } }).toArray();
+  const withChat = new Set(withThreadChat.map(t => t.profileId));
+  return { profiles: list.map(x => ({ id: x._id, name: x.name, hasChat: withChat.has(x._id) })) };
+});
+
+// "Did you know" tip using gemma3:270m (or TIP_MODEL override)
+let tipModel;
+const TOPIC_PROMPTS = {
+  water: 'Focus on water consumption: explicitly comment on how much water to consume today based on their weight (target ~35ml/kg), hydration timing, and what dehydrating drinks to avoid.',
+  food: 'Focus on nutrition choices: state clearly what specific wholesome foods are good to eat for their BMI and body, and what bad foods (processed sugars, refined carbs, trans fats) to avoid.',
+  bmi: 'Focus on their BMI, height, and weight: comment directly on their BMI number, metabolic capacity, and physical body frame capabilities.',
+  universal_fact: 'Share a creative, fascinating universal health or biological fact about human metabolism, hydration, deep cellular recovery, or energy.',
+  condition: 'Focus on their medical condition or injury: comment on how their body weight, height, and physical capabilities support safe recovery and fitness.'
+};
+
+app.post('/api/tip', async req => {
+  const { profile, topic } = req.body || {};
+  if (!profile) return { tip: null };
+  try {
+    if (!tipModel) {
+      const j = await (await fetch(OLLAMA + '/api/tags')).json();
+      tipModel = process.env.TIP_MODEL ||
+        (j.models || []).find(m => /gemma3.*270m|270m/i.test(m.name))?.name ||
+        'gemma3:270m';
+    }
+    if (!tipModel) return { tip: null };
+
+    const selectedTopic = TOPIC_PROMPTS[topic] || TOPIC_PROMPTS.water;
+    const systemPrompt = `You are an expert biometrics coach. Give one direct, creative health tip for this person.
+Topic: ${selectedTopic}
+Rules:
+- Directly comment on their biometrics (BMI, water target, good vs bad foods, or universal health facts).
+- Be creative, direct, and actionable. Never repeat generic formulas.
+- Do not write preambles like "Here is a tip" or "Tip:". Start immediately with the recommendation.
+- Exactly 1 or 2 concise sentences, under 24 words total. Plain text only, no quotes.`;
+
+    const r = await fetch(OLLAMA + '/api/chat', {
+      method: 'POST', headers: JSONH, body: JSON.stringify({
+        model: tipModel, stream: false, think: false, keep_alive: '30m', options: { num_predict: 55, temperature: 0.85, num_ctx: 2048 },
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: `User biometrics: ${profile}\nCreative ${topic || 'biometric'} tip:` }
+        ]
+      })
+    });
+    const j = await r.json();
+    return { tip: j.message?.content ?? null, model: tipModel };
