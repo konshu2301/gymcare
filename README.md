@@ -60,4 +60,4 @@ GymCare is not a medical device. Its scores and advice are not a substitute for 
 Data is stored in your local MongoDB. Sessions you do not save are purged about 3 days after creation.
 
 ## Security and licence
-See [SECURITY.md](SECURITY.md) before running. Released under the [MIT License](LICENSE). Poppins fonts have their own licence (SIL Open Font License).
+See [SECURITY.md](SECURITY.md) before running. Proprietary software, all rights reserved: see [LICENSE](LICENSE). Poppins fonts have their own licence (SIL Open Font License).
