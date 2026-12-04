@@ -3191,3 +3191,802 @@
 
     #clkSvg .pb:hover rect,
     #clkSvg .pb:focus-visible rect {
+      stroke-opacity: .7;
+      fill: #222;
+    }
+
+    #clkSvg .pb text {
+      fill: #fff;
+      font-size: 26px;
+      font-weight: 300;
+      text-anchor: middle;
+      dominant-baseline: central;
+      pointer-events: none;
+    }
+
+    /* ---------- Calendar popup (click the clock): the clock's own shape, scaled up 2x, notch at the bottom ---------- */
+    #clock {
+      cursor: pointer;
+    }
+
+    #calPop {
+      left: 32px;
+      top: 22px;
+      width: 978px;
+      height: 639px;
+      border-radius: 158px;
+      z-index: 21;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(0, 0, 0, .5);
+      -webkit-backdrop-filter: blur(6px);
+      backdrop-filter: blur(6px);
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity .3s ease, visibility 0s .3s;
+    }
+
+    #calPop.open {
+      opacity: 1;
+      visibility: visible;
+      transition: opacity .3s ease, visibility 0s;
+    }
+
+    #calPop .cbox {
+      position: relative;
+      width: 668px;
+      height: 486px;
+      flex: none;
+      transform: scale(.85);
+      transition: transform .35s cubic-bezier(.2, .9, .3, 1.2);
+      user-select: none;
+      font-family: 'Poppins', sans-serif;
+      color: #313131;
+    }
+
+    #calPop.open .cbox {
+      transform: scale(1);
+    }
+
+    #calPop .cbg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      overflow: visible;
+      pointer-events: none;
+    }
+
+    #calPop .cin {
+      position: absolute;
+      left: 138px;
+      top: 68px;
+      width: 392px;
+      height: 336px;
+    }
+
+    #calPop .chd {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 22px;
+      height: 34px;
+      margin-bottom: 8px;
+    }
+
+    #calPop .cmn {
+      font-weight: 300;
+      font-size: 22px;
+      line-height: 1;
+      letter-spacing: .2px;
+    }
+
+    #calPop .cnav {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      border: 0;
+      padding: 0;
+      background: #040404;
+      color: #fff;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      outline: none;
+      box-shadow: 0 0 0 3px rgba(255, 255, 255, 0);
+      transition: box-shadow .15s, background .15s;
+    }
+
+    #calPop .cnav:hover,
+    #calPop .cnav:focus-visible {
+      background: #222;
+      box-shadow: 0 0 0 3px rgba(255, 255, 255, .6);
+    }
+
+    #calPop .cnav svg {
+      width: 15px;
+      height: 15px;
+      stroke: #fff;
+      stroke-width: 2;
+      fill: none;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    #calPop .cwk,
+    #calPop .cgr {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      justify-items: center;
+    }
+
+    #calPop .cwk {
+      padding-bottom: 3px;
+    }
+
+    #calPop .cgr {
+      row-gap: 3px;
+    }
+
+    #calPop .cwk span {
+      font-size: 10px;
+      font-weight: 400;
+      letter-spacing: .6px;
+      opacity: .65;
+      text-transform: lowercase;
+    }
+
+    #calPop .cd {
+      position: relative;
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      border: 0;
+      padding: 0;
+      background: transparent;
+      color: #313131;
+      font: 300 13px/1 'Poppins', sans-serif;
+      cursor: pointer;
+      outline: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: background .15s, box-shadow .15s, color .15s, transform .15s;
+    }
+
+    #calPop .cd.out {
+      opacity: .38;
+    }
+
+    #calPop .cd:hover,
+    #calPop .cd:focus-visible {
+      box-shadow: inset 0 0 0 2px rgba(4, 4, 4, .6);
+    }
+
+    #calPop .cd.today {
+      box-shadow: inset 0 0 0 2px #040404;
+    }
+
+    #calPop .cd.sc {
+      color: #0b0b0b;
+      font-weight: 400;
+    }
+
+    #calPop .cd.has::after {
+      content: '';
+      position: absolute;
+      bottom: 3px;
+      left: 50%;
+      width: 4px;
+      height: 4px;
+      margin-left: -2px;
+      border-radius: 50%;
+      background: #313131;
+    }
+
+    #calPop .cd.sel {
+      background: #040404 !important;
+      color: #fff;
+      box-shadow: none;
+      transform: scale(1.06);
+    }
+
+    #calPop .cd.sel.has::after {
+      background: #fff;
+    }
+
+    #calPop .cft {
+      margin: 8px auto 0;
+      width: 300px;
+    }
+
+    #calPop .cleg {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 10px;
+      letter-spacing: .3px;
+      opacity: .85;
+    }
+
+    #calPop .cbar {
+      flex: 1;
+      height: 7px;
+      border-radius: 4px;
+      background: linear-gradient(90deg, hsl(28, 90%, 52%), hsl(80, 75%, 50%), hsl(135, 60%, 45%));
+    }
+
+    #calPop .cnote {
+      margin-top: 6px;
+      min-height: 30px;
+      font-size: 11.5px;
+      line-height: 1.35;
+      font-weight: 400;
+      text-align: center;
+    }
+
+    #calPop .cnote b {
+      font-weight: 500;
+    }
+
+    /* the bottom notch of the clock shape holds the "today" button, where the gear sits on the clock */
+    #calPop #calToday {
+      position: absolute;
+      left: 306px;
+      top: 424px;
+      width: 56px;
+      height: 56px;
+      border-radius: 50%;
+      border: 0;
+      padding: 0;
+      background: #040404;
+      color: #fff;
+      font: 300 11px/1 'Poppins', sans-serif;
+      letter-spacing: .3px;
+      cursor: pointer;
+      outline: none;
+      box-shadow: 0 0 0 3px rgba(255, 255, 255, 0);
+      transition: box-shadow .15s, background .15s;
+    }
+
+    #calPop #calToday:hover,
+    #calPop #calToday:focus-visible {
+      background: #222;
+      box-shadow: 0 0 0 3px rgba(255, 255, 255, .6);
+    }
+
+    /* small date card under the crossing of the infinity (between the two lower arms, clear of the numbers) */
+    #tlDate {
+      left: 455px;
+      top: 464px;
+      width: 132px;
+      height: 36px;
+      padding: 0 5px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 2px;
+      border-radius: 20px;
+      background: #141414;
+      border: 3px solid #262626;
+      box-shadow: 0 0 18px rgba(255, 255, 255, 0.12);
+      color: #8d8d8d;
+      font: 300 9px/1.2 'Poppins', sans-serif;
+      letter-spacing: .4px;
+      text-transform: none;
+      pointer-events: auto;
+      user-select: none;
+      z-index: 5;
+      transition: border-color .3s ease, box-shadow .3s ease;
+    }
+
+    #tlDate .tl-nav-btn {
+      flex: none;
+      width: 18px;
+      height: 18px;
+      padding: 0;
+      border: 0;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.06);
+      color: #b8b8b8;
+      font-size: 9px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: background .15s, color .15s, transform .15s;
+    }
+
+    #tlDate .tl-nav-btn:hover {
+      background: rgba(255, 255, 255, 0.2);
+      color: #fff;
+      transform: scale(1.1);
+    }
+
+    #tlDate .tl-nav-btn:active {
+      transform: scale(0.95);
+    }
+
+    /* reset-to-today button, centred right above the date card; only shows when another day is in view */
+    #tlToday {
+      left: 509px;
+      top: 433px;
+      width: 24px;
+      height: 24px;
+      padding: 0;
+      border-radius: 50%;
+      background: #141414;
+      border: 2px solid #262626;
+      color: #b8b8b8;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      outline: none;
+      z-index: 5;
+      opacity: 0;
+      transform: translateY(6px) scale(.6);
+      pointer-events: none;
+      box-shadow: 0 0 12px rgba(255, 255, 255, .1);
+      transition: opacity .3s ease, transform .35s cubic-bezier(.2, .9, .3, 1.2), color .15s, background .15s;
+    }
+
+    #tlToday.show {
+      opacity: 1;
+      transform: none;
+      pointer-events: auto;
+    }
+
+    #tlToday:hover,
+    #tlToday:focus-visible {
+      color: #fff;
+      background: #202020;
+    }
+
+    #tlToday:active svg {
+      transform: rotate(-90deg);
+    }
+
+    #tlToday svg {
+      transition: transform .3s ease;
+    }
+
+    #tlDate .tl-date-text {
+      flex: 1;
+      display: block;
+      text-align: center;
+      white-space: pre;
+      min-width: 0;
+      cursor: pointer;
+      padding: 1px 0;
+      border-radius: 8px;
+      transition: background .15s;
+    }
+
+    #tlDate .tl-date-text::first-line {
+      color: #fff;
+      font-size: 10.5px;
+      letter-spacing: .3px;
+      text-transform: none;
+    }
+
+    #tlDate .tl-date-text:hover {
+      background: rgba(255, 255, 255, 0.08);
+    }
+
+    #tlDate .tl-date-text.pulse {
+      animation: tlDatePulse 0.35s ease;
+    }
+
+    /* ---------- Interface 3: notes + prompt ---------- */
+    #title3 {
+      left: 418px;
+      top: 127px;
+      z-index: 1;
+      transition: opacity .35s ease;
+    }
+
+    .nbox {
+      border-radius: 40px;
+      background: #1B1B1B;
+      transition: opacity .35s ease;
+    }
+
+    .nbox .ninner {
+      position: absolute;
+      inset: 8px;
+      border-radius: 33px;
+      background: #040404;
+      display: flex;
+      flex-direction: column;
+      padding: 16px 22px 14px;
+      min-height: 0;
+    }
+
+    .ncap {
+      font-size: 12.5px;
+      font-weight: 300;
+      opacity: .8;
+      text-align: center;
+      margin-bottom: 8px;
+      flex: none;
+    }
+
+    .nbody {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      font-size: 11.5px;
+      font-weight: 300;
+      line-height: 1.45;
+      color: #e2e2e2;
+    }
+
+    .nbody .empty {
+      opacity: .4;
+      text-align: center;
+      margin-top: 30px;
+    }
+
+    .nrow {
+      display: flex;
+      gap: 10px;
+      padding: 3px 0;
+      border-bottom: 1px solid #1c1c1c;
+    }
+
+    .nrow:last-child {
+      border-bottom: 0;
+    }
+
+    .nrow .k {
+      flex: none;
+      width: 74px;
+      opacity: .55;
+    }
+
+    .nrow .v {
+      flex: 1;
+      word-break: break-word;
+    }
+
+    .nrow .v.none {
+      opacity: .3;
+    }
+
+    .nrow .dotc {
+      flex: none;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      margin-top: 6px;
+    }
+
+    .nrow .tm {
+      flex: none;
+      width: 62px;
+      opacity: .55;
+    }
+
+    /* Chatting state: elevate above clock (z-index: 5) and toggle; fade out title and note cards */
+    #ui3.chatting {
+      z-index: 25;
+    }
+
+    #ui3.chatting~#toggle {
+      z-index: 1;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    #ui3.chatting .nbox,
+    #ui3.chatting #title3 {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    #prompt {
+      left: 150px;
+      top: 452px;
+      width: 745px;
+      height: 118px;
+      border-radius: 44px;
+      background: #1B1B1B;
+      cursor: text;
+      transition: left .5s cubic-bezier(.2, .9, .3, 1), top .5s cubic-bezier(.2, .9, .3, 1), width .5s cubic-bezier(.2, .9, .3, 1), height .5s cubic-bezier(.2, .9, .3, 1), border-radius .5s cubic-bezier(.2, .9, .3, 1);
+    }
+
+    #prompt.dragging {
+      transition: none !important;
+      cursor: ns-resize;
+    }
+
+    /* Restored exact 12px bezel black gap: 837x498 at (102, 90) */
+    #prompt.open {
+      left: 102px;
+      top: 90px;
+      width: 837px;
+      height: 498px;
+      border-radius: 113px;
+      z-index: 25;
+    }
+
+    #prompt .pin {
+      transition: border-radius .5s cubic-bezier(.2, .9, .3, 1);
+    }
+
+    #prompt.open .pin {
+      border-radius: 105px;
+    }
+
+    /* Drag handle pill — iOS-style bottom sheet pull tab */
+    #pExpand {
+      position: absolute;
+      left: 50%;
+      top: -18px;
+      transform: translateX(-50%);
+      width: 80px;
+      height: 22px;
+      background: none;
+      border: 0;
+      padding: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: ns-resize;
+      outline: none;
+      z-index: 6;
+      transition: top .5s cubic-bezier(.2, .9, .3, 1);
+    }
+
+    #pExpand::after {
+      content: '';
+      width: 52px;
+      height: 5px;
+      border-radius: 3px;
+      background: rgba(255, 255, 255, 0.32);
+      transition: background .2s ease, width .15s ease;
+    }
+
+    #pExpand:hover::after,
+    #pExpand:active::after {
+      background: rgba(255, 255, 255, 0.60);
+      width: 60px;
+    }
+
+    #prompt.open #pExpand {
+      top: 12px;
+    }
+
+    /* Proportional chat log column - expanded to cover full width with 3D wheel scroll */
+    #chatLog {
+      display: none;
+      position: absolute;
+      left: 42px;
+      right: 42px;
+      top: 34px;
+      bottom: 122px;
+      overflow-y: auto;
+      overflow-x: hidden;
+      scrollbar-width: thin;
+      scrollbar-color: #3a3a3a transparent;
+      font: 300 13px/1.6 'Poppins', sans-serif;
+      color: #e2e2e2;
+      cursor: auto;
+      user-select: text;
+      padding-top: 14px;
+      padding-bottom: 24px;
+      padding-right: 14px;
+      -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 44px, #000 calc(100% - 44px), transparent 100%);
+      mask-image: linear-gradient(180deg, transparent 0%, #000 44px, #000 calc(100% - 44px), transparent 100%);
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+
+    #prompt {
+      --ptext-h: 38px;
+      --ptext-extra: 0px;
+    }
+
+    #prompt.open #chatLog {
+      display: block;
+      bottom: calc(122px + var(--ptext-extra, 0px));
+      transition: bottom .15s cubic-bezier(.2, .9, .3, 1);
+    }
+
+    #pClose {
+      display: none;
+    }
+
+    /* Aligned bottom composer pill matching the chat log width */
+    #prompt.open .pin::after {
+      content: '';
+      position: absolute;
+      left: 96px;
+      right: 96px;
+      bottom: 22px;
+      height: calc(86px + var(--ptext-extra, 0px));
+      border-radius: 28px;
+      background: #0c0c0c;
+      border: 3px solid #262626;
+      pointer-events: none;
+      transition: height .15s cubic-bezier(.2, .9, .3, 1);
+    }
+
+    #prompt.open #pText {
+      top: auto;
+      left: 120px;
+      right: 120px;
+      bottom: 58px;
+      height: var(--ptext-h, 38px);
+      max-height: 118px;
+      z-index: 1;
+      font: 300 13px/20px 'Poppins', sans-serif;
+      padding: 9px 0;
+      box-sizing: border-box;
+      overflow-y: hidden;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+      transition: height .15s cubic-bezier(.2, .9, .3, 1);
+    }
+
+    #prompt.open #pText::-webkit-scrollbar {
+      display: block;
+      width: 4px;
+    }
+
+    #prompt.open #pText::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.22);
+      border-radius: 4px;
+    }
+
+    #prompt.open .prow {
+      left: 114px;
+      right: 114px;
+      bottom: 28px;
+      z-index: 1;
+    }
+
+    /* the layout of the text box / controls switches between compact and expanded: fade them in so the jump is not seen */
+    @keyframes pInA {
+      from {
+        opacity: 0;
+      }
+
+      to {
+        opacity: 1;
+      }
+    }
+
+    @keyframes pInB {
+      from {
+        opacity: 0;
+      }
+
+      to {
+        opacity: 1;
+      }
+    }
+
+    #prompt.open #pText,
+    #prompt.open .prow,
+    #prompt.open .pin::after {
+      animation: pInA .35s ease .12s backwards;
+    }
+
+    #prompt:not(.open) #pText,
+    #prompt:not(.open) .prow {
+      animation: pInB .3s ease .08s backwards;
+    }
+
+    /* Earth-horizon limb: thin hot rim + soft inward bloom, moving at constant speed along the panel outline (SVG path, so curves match straight edges) */
+    .pglow {
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      overflow: hidden;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity .6s ease;
+    }
+
+    #prompt.open .pglow {
+      opacity: 1;
+      transition-delay: .35s;
+    }
+
+    .pglow svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+
+    /* Chat message readability: user bubble on the right, AI on the left, actions under each */
+    .row {
+      display: flex;
+      flex-direction: column;
+      margin: 10px 0;
+      width: 100%;
+    }
+
+    .row.u {
+      align-items: flex-end;
+    }
+
+    .row.a {
+      align-items: stretch;
+      width: 100%;
+    }
+
+    .msg {
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .msg.u {
+      max-width: 80%;
+      padding: 10px 18px;
+      background: #1B1B1B;
+      border: 2px solid #262626;
+      border-radius: 24px 24px 8px 24px;
+      color: #e8e8e8;
+      transform-origin: center center;
+    }
+
+    .msg.a {
+      width: 100%;
+      max-width: 100%;
+      padding: 4px 2px;
+      color: #f0f0f0;
+      white-space: normal;
+    }
+
+    .msg.a>* {
+      transform-origin: center center;
+    }
+
+    .msg.a>*:first-child {
+      margin-top: 0;
+    }
+
+    .msg.a>*:last-child {
+      margin-bottom: 0;
+    }
+
+    .msg.a p {
+      margin: 0 0 8px;
+    }
+
+    .msg.a h3,
+    .msg.a h4,
+    .msg.a h5,
+    .msg.a h6 {
+      margin: 12px 0 4px;
+      font-weight: 500;
+      color: #fff;
+      line-height: 1.4;
+    }
+
+    .msg.a h3 {
+      font-size: 16px;
+    }
+
+    .msg.a h4 {
+      font-size: 15px;
+    }
+
+    .msg.a h5,
+    .msg.a h6 {
+      font-size: 14px;
+    }
+
+    .msg.a strong {
+      font-weight: 600;
+      color: #fff;
+    }
+
+    .msg.a ul,
+    .msg.a ol {
