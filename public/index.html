@@ -6385,3 +6385,801 @@
   </div>
 
   <script>
+    // ======================================================================
+    // 0. SHARED CORE: stage fit, slide toggle, SID/JSONH, profile field sync, pointer glow
+    // ======================================================================
+
+    const stage = document.getElementById('stage');
+    const fit = () => {
+      const k = Math.min(innerWidth / 978, innerHeight / 640);
+      window.__stageK = k;
+      stage.style.transform = 'translate(' + (520 - 521) * k + 'px,' + (339.5 - 342) * k + 'px) scale(' + k + ')';
+    };
+    window.getStageK = () => window.__stageK || Math.min(innerWidth / 978, innerHeight / 640);
+    addEventListener('resize', fit); fit();
+
+    const toggle = document.getElementById('toggle');
+    let stageNow = 0;
+    function setStage(n) {
+      const next = Math.max(0, Math.min(2, n));
+      if (next !== stageNow) setStage.from = stageNow;
+      stageNow = next;
+      toggle.style.setProperty('--stage', stageNow);
+      toggle.setAttribute('aria-valuenow', stageNow);
+      clearTimeout(setStage.t);
+      setStage.t = setTimeout(() => {
+        stage.classList.toggle('view2', stageNow === 1);
+        stage.classList.toggle('view3', stageNow === 2);
+        if (stageNow !== 1) { window.cancelSeek && cancelSeek(); window.closeTimelineMenu && closeTimelineMenu(); }
+        if (stageNow === 2) window.renderSummary && renderSummary();
+
+        // clock re-appears with a small pop on every slide change
+        const ck = document.getElementById('clock');
+        if (ck && setStage.from !== stageNow) {
+          ck.classList.remove('switching'); void ck.offsetWidth; ck.classList.add('switching');
+          clearTimeout(ck.switchT); ck.switchT = setTimeout(() => ck.classList.remove('switching'), 400);
+        }
+
+        // Trigger bezel-style bloom on element boxes when entering Slide 1 or Slide 3
+        if (stageNow === 0 && setStage.from !== 0) {
+          const ui1 = document.getElementById('ui1');
+          if (ui1) {
+            ui1.classList.remove('slide-bloom');
+            void ui1.offsetWidth;
+            ui1.classList.add('slide-bloom');
+            clearTimeout(ui1.bloomT);
+            ui1.bloomT = setTimeout(() => ui1.classList.remove('slide-bloom'), 450);
+          }
+        } else if (stageNow === 2 && setStage.from !== 2) {
+          const ui3 = document.getElementById('ui3');
+          if (ui3) {
+            ui3.classList.remove('slide-bloom');
+            void ui3.offsetWidth;
+            ui3.classList.add('slide-bloom');
+            clearTimeout(ui3.bloomT);
+            ui3.bloomT = setTimeout(() => ui3.classList.remove('slide-bloom'), 450);
+          }
+        }
+
+        const b = document.getElementById('bezel');
+        if (b) {
+          b.classList.remove('glow-in-out', 'glow-out-in', 'glow-run', 'glow-up-in-out', 'glow-up-out-in', 'glow-dark-out-in', 'glow-dark-in-out');
+          clearTimeout(b.glowT);
+          void stage.offsetWidth;
+          let glowClass = 'glow-up-in-out';
+          if (setStage.from === 1 && stageNow === 0) {
+            glowClass = 'glow-up-out-in';   // 2nd to 1st: out to in (glow up)
+          } else if (setStage.from === 1 && stageNow === 2) {
+            glowClass = 'glow-dark-out-in'; // 2nd to 3rd: out to in (dark dip)
+          } else if (setStage.from === 2 && stageNow === 1) {
+            glowClass = 'glow-dark-in-out'; // 3rd to 2nd: in to out
+          }
+          requestAnimationFrame(() => {
+            b.classList.add(glowClass);
+            b.glowT = setTimeout(() => b.classList.remove('glow-in-out', 'glow-out-in', 'glow-run', 'glow-up-in-out', 'glow-up-out-in', 'glow-dark-out-in', 'glow-dark-in-out'), 750);
+          });
+        }
+      }, 100);
+    }
+    // Click or drag: snap to the nearest of the three stops
+    function stageFromPointer(e) {
+      const r = toggle.getBoundingClientRect();
+      const knobH = r.height * (178 / 498), top = r.height * (25 / 498);
+      const y = (e.clientY - r.top - top - knobH / 2) / (r.height * (270 / 498));
+      return Math.round(Math.max(0, Math.min(1, y)) * 2);
+    }
+    let dragging = false;
+    toggle.addEventListener('pointerdown', e => { dragging = true; toggle.setPointerCapture(e.pointerId); setStage(stageFromPointer(e)); });
+    toggle.addEventListener('pointermove', e => { if (dragging) { const n = stageFromPointer(e); if (n !== stageNow) setStage(n); } });
+    toggle.addEventListener('pointerup', () => dragging = false);
+    toggle.addEventListener('keydown', e => {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowRight') { e.preventDefault(); setStage(stageNow + 1); }
+      if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { e.preventDefault(); setStage(stageNow - 1); }
+    });
+
+
+    // Side tab: pops the slide toggle out to the left and tucks it back in
+    (() => {
+      const tab = document.getElementById('tgTab');
+      const set = o => {
+        stage.classList.toggle('tg-open', o);
+        tab.setAttribute('aria-expanded', String(o));
+        tab.setAttribute('aria-label', o ? 'Hide slide switch' : 'Show slide switch');
+      };
+      tab.addEventListener('click', () => set(!stage.classList.contains('tg-open')));
+    })();
+
+    const ids = ['age', 'gender', 'weight', 'height', 'conditions', 'history'];
+    const val = el => 'value' in el ? el.value : el.textContent;
+    const read = () => Object.fromEntries(ids.map(id => [id, val(document.getElementById(id))]));
+    // Persistent profile selection: check URL ?sid=, then localStorage, else new random guest UUID
+    const SID = (() => {
+      const q = new URLSearchParams(location.search).get('sid');
+      if (/^[\w-]{8,64}$/.test(q || '')) {
+        try { localStorage.setItem('gymcare_active_sid', q); } catch { }
+        return q;
+      }
+      try {
+        const stored = localStorage.getItem('gymcare_active_sid');
+        if (/^[\w-]{8,64}$/.test(stored || '')) return stored;
+      } catch { }
+      return (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
+    })();
+    const JSONH = { 'Content-Type': 'application/json', 'x-sid': SID };
+    let hydrating = false, saveT;
+    const profilePayload = () => { const b = read(), si = id => +document.getElementById(id).dataset.si || null; return { age: b.age === '' ? null : +b.age, gender: b.gender, weight_kg: si('weight'), height_cm: si('height'), conditions: b.conditions, medical_history: b.history }; };
+    ids.forEach(id => document.getElementById(id).addEventListener('input', () => {
+      if (hydrating) return; clearTimeout(saveT);
+      saveT = setTimeout(() => {
+        const p = profilePayload();
+        if (!Object.values(p).some(v => v !== null && v !== '')) return;
+        fetch('/api/profile', { method: 'PUT', headers: JSONH, body: JSON.stringify(p) }).catch(() => { });
+      }, 600);
+    }));
+
+    // Cursor-following backlight: glow centres on the pointer and brightens as it gets closer
+    const clickables = [...document.querySelectorAll('.sq, .wide, #toggle, .backbtn, .opt, #prompt')];
+    let glowRaf = 0, lastGlowEvt = null;
+    function applyGlow() {
+      glowRaf = 0;
+      if (!lastGlowEvt) return;
+      const e = lastGlowEvt;
+      const reach = Math.min(innerWidth, innerHeight) * 0.45;
+      clickables.forEach(el => {
+        const r = el.getBoundingClientRect();
+        const dx = Math.max(r.left - e.clientX, 0, e.clientX - r.right);
+        const dy = Math.max(r.top - e.clientY, 0, e.clientY - r.bottom);
+        const t = Math.max(0, 1 - Math.hypot(dx, dy) / reach);
+        el.style.setProperty('--mx', ((e.clientX - r.left) / r.width * 100) + '%');
+        el.style.setProperty('--my', ((e.clientY - r.top) / r.height * 100) + '%');
+        el.style.setProperty('--o', (0.12 + 0.5 * t * t).toFixed(3));
+      });
+    }
+    document.addEventListener('pointermove', e => {
+      lastGlowEvt = e;
+      if (!glowRaf) glowRaf = requestAnimationFrame(applyGlow);
+    });
+    document.addEventListener('pointerleave', () => {
+      if (glowRaf) { cancelAnimationFrame(glowRaf); glowRaf = 0; }
+      lastGlowEvt = null;
+      clickables.forEach(el => el.style.removeProperty('--o'));
+    });
+  </script>
+  <script>
+    // ======================================================================
+    // 1. SLIDE 1 (profile): wheel pickers, profile tab + settings
+    // ======================================================================
+
+    // ---------- Wheel pickers with practical limits and unit switching ----------
+    (() => {
+      const ROW = 26;
+      const range = (n, f = String) => Array.from({ length: n + 1 }, (_, i) => f(i));
+      const inFmt = i => Math.floor(i / 12) + '\u2032 ' + (i % 12) + '\u2033';
+      // max = practical scroll limit in that unit. si() -> kg / cm, from() -> this unit
+      const U = {
+        weight: {
+          kg: { max: 250, fmt: String, tag: ' kg', si: v => v, from: v => v },
+          lb: { max: 550, fmt: String, tag: ' lb', si: v => v / 2.20462, from: v => v * 2.20462 }
+        },
+        height: {
+          cm: { max: 250, fmt: String, tag: ' cm', si: v => v, from: v => v },
+          in: { max: 98, fmt: inFmt, tag: '', si: v => v * 2.54, from: v => v / 2.54 }   // 8'2" ~ 250 cm
+        }
+      };
+      const cur = { weight: 'kg', height: 'cm' };
+
+      function makeWheel(w) {
+        const id = w.dataset.for, out = document.getElementById(id);
+        let items = [], tag = '', si = null, touched = false, mute = false, lo = 0, hi = -1, lastVal = null, els = [];
+        const idx = () => Math.max(0, Math.min(items.length - 1, Math.round(w.scrollTop / ROW)));
+        const go = i => w.scrollTo({ top: Math.max(0, Math.min(items.length - 1, i)) * ROW, behavior: 'smooth' });
+
+        function paint() {
+          const p = w.scrollTop / ROW, i0 = Math.floor(p) - 3, i1 = Math.ceil(p) + 3;
+          const a0 = Math.max(0, Math.min(lo, i0)), a1 = Math.min(els.length - 1, Math.max(hi, i1));
+          for (let i = a0; i <= a1; i++) {
+            const e = els[i]; if (!e) continue;
+            if (i < i0 || i > i1) { e.style.transform = ''; e.style.opacity = ''; continue; }
+            const d = i - p, a = Math.min(Math.abs(d), 2.4);
+            e.style.opacity = Math.max(0.12, 1 - a * 0.42).toFixed(2);
+            e.style.transform = `perspective(150px) rotateX(${(-d * 34).toFixed(1)}deg) scale(${Math.max(0.42, 1 - a * 0.27).toFixed(3)})`;
+          }
+          lo = i0; hi = i1;
+        }
+        function write(force) {
+          const i = idx(), v = items[i] + tag;
+          w.setAttribute('aria-valuenow', i); w.setAttribute('aria-valuetext', v);
+          if (si) out.dataset.si = (Math.round(si(i) * 10) / 10);
+          if (force || v !== lastVal) { lastVal = v; out.value = v; out.dispatchEvent(new Event('input')); }
+        }
+        function commit() {
+          if (mute) return;
+          if (!touched) { touched = true; w.classList.remove('idle'); }
+          write(false);
+        }
+        // (re)build the list, e.g. when the unit changes
+        function setItems(list, at = 0, isTouched = false, t = '', siFn = null) {
+          items = list; tag = t; si = siFn; touched = isTouched; mute = true;
+          w.classList.toggle('idle', !touched);
+          const l = document.createElement('div'); l.className = 'wl';
+          list.forEach((txt, i) => { const d = document.createElement('div'); d.className = 'wi'; d.textContent = txt; d.dataset.i = i; l.append(d); });
+          w.replaceChildren(l); els = [...l.children]; lo = 0; hi = -1;
+          w.setAttribute('aria-valuemin', 0); w.setAttribute('aria-valuemax', list.length - 1);
+          w.style.scrollSnapType = 'none'; w.scrollTop = at * ROW; w.style.scrollSnapType = '';
+          paint();
+          if (touched) write(true); else { lastVal = null; out.value = ''; delete out.dataset.si; out.dispatchEvent(new Event('input')); }
+          requestAnimationFrame(() => requestAnimationFrame(() => { mute = false; }));
+        }
+
+        let raf = 0;
+        w.addEventListener('scroll', () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; paint(); commit(); }); }, { passive: true });
+
+        // mouse drag with a little inertia (touch already scrolls natively)
+        let dg = null;
+        w.addEventListener('pointerdown', e => {
+          if (e.pointerType !== 'mouse' || e.button !== 0) return;
+          dg = { y: e.clientY, st: w.scrollTop, moved: false, v: 0, ly: e.clientY, lt: performance.now(), target: e.target };
+          w.setPointerCapture(e.pointerId); w.style.scrollSnapType = 'none';
+        });
+        w.addEventListener('pointermove', e => {
+          if (!dg) return;
+          const dy = e.clientY - dg.y; if (Math.abs(dy) > 4) dg.moved = true;
+          if (!dg.moved) return;
+          w.scrollTop = dg.st - dy;
+          const t = performance.now(); dg.v = (dg.ly - e.clientY) / Math.max(1, t - dg.lt); dg.ly = e.clientY; dg.lt = t;
+        });
+        const up = () => {
+          if (!dg) return; const d = dg; dg = null; w.style.scrollSnapType = '';
+          if (d.moved) go(Math.round((w.scrollTop + d.v * 220) / ROW));
+          else { const it = d.target.closest && d.target.closest('.wi'); go(it ? +it.dataset.i : idx()); }
+        };
+        w.addEventListener('pointerup', up); w.addEventListener('pointercancel', up);
+        w.addEventListener('keydown', e => {
+          const step = { ArrowUp: -1, ArrowDown: 1, PageUp: -10, PageDown: 10, Home: -1e9, End: 1e9 }[e.key];
+          if (step === undefined) return; e.preventDefault(); go(idx() + step);
+        });
+        return { setItems, idx, isTouched: () => touched, set: i => { touched = true; w.classList.remove('idle'); w.scrollTop = i * ROW; write(true); } };
+      }
+
+      const wheels = {};
+      document.querySelectorAll('.sq .wheel').forEach(w => { wheels[w.dataset.for] = makeWheel(w); });
+      wheels.age.setItems(range(120));                                   // 0-120 years
+      wheels.gender.setItems(['male', 'female', 'other']);
+      window.setWheel = (id, i) => wheels[id].set(i);
+
+      // Switch unit: rescale the wheel range and convert the chosen value (untouched wheels just reset to 0)
+      function setUnit(id, u) {
+        const w = wheels[id], n = U[id][u], o = U[id][cur[id]];
+        let at = 0, t = false;
+        if (w.isTouched()) { at = Math.max(0, Math.min(n.max, Math.round(n.from(o.si(w.idx()))))); t = true; }
+        cur[id] = u;
+        w.setItems(range(n.max, n.fmt), at, t, n.tag, n.si);
+        document.querySelectorAll(`.unit[data-for="${id}"] button`).forEach(b => b.classList.toggle('on', b.dataset.u === u));
+      }
+      setUnit('weight', 'kg'); setUnit('height', 'cm');
+      document.querySelectorAll('.unit button').forEach(b => b.addEventListener('click', () => {
+        const id = b.closest('.unit').dataset.for; if (cur[id] !== b.dataset.u) setUnit(id, b.dataset.u);
+      }));
+    })();
+
+    // ---------- Profile tab: avatar + dropdown of saved profiles; choosing one reopens the app on that profile's data and chats ----------
+    (() => {
+      const g = id => document.getElementById(id), tab = g('ptab'), menu = g('pmenu'), list = g('plist');
+      const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+      // Group_36.svg: light ring, dark ring, black disc; the initial (or a person glyph for a guest) sits on the disc
+      const avatar = name => '<svg viewBox="0 0 164 164" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">'
+        + '<circle cx="82" cy="82" r="82" fill="#CACACA"/><circle cx="82.5" cy="82.5" r="73.5" fill="#313131"/><circle cx="82.5" cy="82.5" r="61.5" fill="black"/>'
+        + (((name && String(name).trim()) ? 1 : 0) ? '<text x="82" y="86" text-anchor="middle" dominant-baseline="central" font-family="Poppins, sans-serif" font-weight="300" font-size="72" fill="#e2e2e2">' + esc([...String(name).trim()][0].toUpperCase()) + '</text>'
+          : '<circle cx="82" cy="68" r="21" fill="#9a9a9a"/><path d="M41 122c0-21 18-33 41-33s41 12 41 33z" fill="#9a9a9a"/>') + '</svg>';
+      const setTab = name => { const n = name || 'Guest'; g('ptName').textContent = n; g('pcurName').textContent = n; tab.title = 'Profile: ' + n; tab.setAttribute('aria-label', 'Profile: ' + n); g('ptAv').innerHTML = avatar(name); };
+      setTab(null); g('pnAv').innerHTML = avatar(null);
+
+      // ---------- Settings & Tweakables State ----------
+      const APP_SETTINGS = {
+        voice: localStorage.getItem('gymcare_voice') || 'af_sarah',
+        sttModel: localStorage.getItem('gymcare_stt_model') || 'small',
+        contextLength: +localStorage.getItem('gymcare_context_len') || 8192
+      };
+      window.getSettings = () => APP_SETTINGS;
+
+      const vSelect = g('pSettingVoice'), allVoicesGroup = g('pAllVoicesGroup'), testVoiceBtn = g('pTestVoiceBtn');
+      const sttPills = g('pSttPills'), ctxPills = g('pCtxPills'), ctxValBadge = g('pCtxVal');
+      const viewProfiles = g('pViewProfiles'), viewSettings = g('pViewSettings'), settingsBtn = g('pSettingsBtn');
+      const curLabel = g('pcurLabel'), curName = g('pcurName');
+
+      // Initialize UI values
+      if (vSelect) vSelect.value = APP_SETTINGS.voice;
+      if (sttPills) {
+        sttPills.querySelectorAll('.p-pill').forEach(b => b.classList.toggle('active', b.dataset.val === APP_SETTINGS.sttModel));
+      }
+      if (ctxPills) {
+        ctxPills.querySelectorAll('.p-pill').forEach(b => b.classList.toggle('active', +b.dataset.val === APP_SETTINGS.contextLength));
+      }
+      if (ctxValBadge) {
+        ctxValBadge.textContent = (APP_SETTINGS.contextLength >= 1024 ? Math.round(APP_SETTINGS.contextLength / 1024) + 'k' : APP_SETTINGS.contextLength);
+      }
+
+      // Load all available Kokoro voices from server
+      fetch('/api/tts/voices').then(r => r.json()).then(data => {
+        if (!data || !data.voices || !allVoicesGroup) return;
+        const popular = new Set(['af_sarah', 'af_heart', 'af_bella', 'af_nicole', 'am_adam', 'am_michael', 'bf_emma', 'bm_george', 'hf_alpha', 'hm_omega']);
+        const others = data.voices.filter(v => !popular.has(v));
+        allVoicesGroup.innerHTML = others.map(v => `<option value="${v}">${v}</option>`).join('');
+        if (vSelect) vSelect.value = APP_SETTINGS.voice;
+      }).catch(() => { });
+
+      if (vSelect) {
+        vSelect.addEventListener('change', () => {
+          APP_SETTINGS.voice = vSelect.value;
+          localStorage.setItem('gymcare_voice', APP_SETTINGS.voice);
+        });
+      }
+
+      let previewAudio = null;
+      if (testVoiceBtn) {
+        testVoiceBtn.addEventListener('click', async () => {
+          if (previewAudio) { previewAudio.pause(); previewAudio = null; testVoiceBtn.textContent = '▶ Test'; return; }
+          const orig = testVoiceBtn.textContent;
+          testVoiceBtn.textContent = '…';
+          try {
+            const r = await fetch('/api/tts', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ text: 'GymCare voice test. Audio is clear and ready.', voice: APP_SETTINGS.voice })
+            });
+            const j = await r.json();
+            if (j.audio) {
+              previewAudio = new Audio('data:audio/wav;base64,' + j.audio);
+              testVoiceBtn.textContent = '■ Stop';
+              previewAudio.onended = () => { previewAudio = null; testVoiceBtn.textContent = '▶ Test'; };
+              previewAudio.onerror = () => { previewAudio = null; testVoiceBtn.textContent = '▶ Test'; };
+              await previewAudio.play();
+            } else {
+              testVoiceBtn.textContent = orig;
+            }
+          } catch {
+            testVoiceBtn.textContent = orig;
+          }
+        });
+      }
+
+      if (sttPills) {
+        sttPills.addEventListener('click', e => {
+          const btn = e.target.closest('.p-pill');
+          if (!btn) return;
+          sttPills.querySelectorAll('.p-pill').forEach(b => b.classList.remove('active'));
+          btn.classList.add('active');
+          APP_SETTINGS.sttModel = btn.dataset.val;
+          localStorage.setItem('gymcare_stt_model', APP_SETTINGS.sttModel);
+        });
+      }
+
+      if (ctxPills) {
+        ctxPills.addEventListener('click', e => {
+          const btn = e.target.closest('.p-pill');
+          if (!btn) return;
+          ctxPills.querySelectorAll('.p-pill').forEach(b => b.classList.remove('active'));
+          btn.classList.add('active');
+          APP_SETTINGS.contextLength = +btn.dataset.val;
+          localStorage.setItem('gymcare_context_len', APP_SETTINGS.contextLength);
+          if (ctxValBadge) ctxValBadge.textContent = (APP_SETTINGS.contextLength >= 1024 ? Math.round(APP_SETTINGS.contextLength / 1024) + 'k' : APP_SETTINGS.contextLength);
+        });
+      }
+
+      let isSettingsOpen = false;
+      const toggleSettings = to => {
+        isSettingsOpen = (to !== undefined) ? to : !isSettingsOpen;
+        if (settingsBtn) settingsBtn.classList.toggle('active', isSettingsOpen);
+        if (viewProfiles) viewProfiles.style.display = isSettingsOpen ? 'none' : '';
+        if (viewSettings) viewSettings.style.display = isSettingsOpen ? 'block' : 'none';
+        if (curLabel) curLabel.textContent = isSettingsOpen ? 'Engine' : 'Profile';
+        if (curName) curName.textContent = isSettingsOpen ? 'Settings' : (tab.title.replace('Profile: ', '') || 'Guest');
+      };
+
+      if (settingsBtn) {
+        settingsBtn.addEventListener('click', e => {
+          e.stopPropagation();
+          toggleSettings();
+        });
+      }
+
+      const close = () => {
+        loadId++;
+        menu.classList.remove('open');
+        menu.setAttribute('aria-hidden', 'true');
+        tab.setAttribute('aria-expanded', 'false');
+        if (isSettingsOpen) toggleSettings(false);
+        if (previewAudio) { previewAudio.pause(); previewAudio = null; if (testVoiceBtn) testVoiceBtn.textContent = '▶ Test'; }
+      };
+      let loadId = 0;                                                        // only the newest request may draw (fast open/close/open used to show an older answer)
+      const open = async () => {
+        menu.classList.add('open'); menu.setAttribute('aria-hidden', 'false'); tab.setAttribute('aria-expanded', 'true');
+        const me = ++loadId;
+        list.innerHTML = '<div class="pe">Loading…</div>';
+        try {
+          const r = await fetch('/api/profiles'); if (!r.ok) throw new Error(r.status);
+          const { profiles = [] } = await r.json(); if (me !== loadId) return;
+          list.innerHTML = profiles.length ? profiles.map((p, i) => {
+            const nm = (p.name && String(p.name).trim()) || 'Unnamed', on = p.id === SID;
+            return '<button class="pit' + (on ? ' on' : '') + '" style="--i:' + i + '" type="button" role="option" aria-selected="' + on + '" data-id="' + esc(p.id) + '"><span class="pav">' + avatar(nm) + '</span><span class="pn">' + esc(nm) + '</span>' + (p.hasChat ? '<span class="pc">chat</span>' : '') + '</button>';
+          }).join('')
+            : '<div class="pe">No saved profiles yet</div>';
+        } catch { if (me === loadId) list.innerHTML = '<div class="pe">Could not load profiles</div>'; }
+      };
+      // offer to save the current unsaved session first, then reopen on the chosen profile (or a clean guest session)
+      const go = async id => {
+        close();
+        if (id === SID) return;
+        if (!(await window.askSave())) return;
+        try { if (window.playBezelClosing) await window.playBezelClosing(); } catch { }
+        await window.closeSession();
+        try {
+          if (id) localStorage.setItem('gymcare_active_sid', id);
+          else localStorage.removeItem('gymcare_active_sid');
+        } catch { }
+        location.href = id ? '/?sid=' + encodeURIComponent(id) : '/';
+      };
+
+      tab.addEventListener('click', () => menu.classList.contains('open') ? close() : open());
+      g('pnew').addEventListener('click', () => go(null));
+      list.addEventListener('click', e => { const b = e.target.closest('.pit'); if (b) go(b.dataset.id); });
+      document.addEventListener('pointerdown', e => { if (menu.classList.contains('open') && !e.target.closest('#ptab, #pmenu')) close(); });
+      addEventListener('keydown', e => { if (e.key === 'Escape' && menu.classList.contains('open')) { close(); tab.focus(); } });
+
+      fetch('/api/session', { headers: { 'x-sid': SID } }).then(r => r.json()).then(s => { if (s.saved && s.name) setTab(s.name); }).catch(() => { });
+    })();
+
+  </script>
+  <script>
+    // ======================================================================
+    // 2. SLIDE 2 (timeline): rotating timeline, "did you know", date-scoped timeline
+    // ======================================================================
+
+    // ---------- Interface 2: Continuous Rotating Timeline (48h notations 0-23 with Day Tinting & Ultra-Smooth Scrolling) ----------
+    (() => {
+      const NS = 'http://www.w3.org/2000/svg';
+      const svg = document.getElementById('bezel2');
+      const path = document.getElementById('tl-path');
+      const progress = document.getElementById('tl-progress');
+      const marker = document.getElementById('tl-marker');
+      const focalG = document.getElementById('tl-focal');
+      const ticksG = document.getElementById('tl-ticks');
+      const dayBadgesG = document.getElementById('tl-day-badges');
+      const L = path.getTotalLength();
+      const HOURS = 48; // 48 hour notations along the infinity curve
+      const LOOP_MINUTES = 48 * 60; // 2880 minutes in one full loop of the infinity curve
+      const CROSS = { x: 1240, y: 854.5 };
+      const D = path.getAttribute('d');
+      const COL = { sleep: '#ffd84a', meals: '#a8f070', activity: '#ffb86b', hydration: '#4da3ff' };
+
+      // Reference focal point on the infinity curve: top apex of the left lobe
+      const s_ref = 0; // Length 0 is at (825.5, 536.5)
+
+      // Pure-JS evaluation of the curve (the DOM's getPointAtLength is very slow: ~19k calls took seconds at load).
+      // The path is parsed once, sampled densely, and resampled on a uniform arc-length table; gpl(s) is then a lerp.
+      const gpl = (() => {
+        const toks = D.match(/[MLCZ]|-?\d*\.?\d+/gi), PX = [], PY = [], SEG = 600;
+        let i = 0, cmd = '', cx = 0, cy = 0, sx = 0, sy = 0;
+        const push = (x, y) => { PX.push(x); PY.push(y); };
+        while (i < toks.length) {
+          const t = toks[i];
+          if (/[A-Za-z]/.test(t)) { cmd = t.toUpperCase(); i++; if (cmd === 'Z') { if (cx !== sx || cy !== sy) push(sx, sy); cx = sx; cy = sy; } continue; }
+          if (cmd === 'M') { cx = sx = +toks[i]; cy = sy = +toks[i + 1]; i += 2; push(cx, cy); cmd = 'L'; continue; }
+          if (cmd === 'L') { cx = +toks[i]; cy = +toks[i + 1]; i += 2; push(cx, cy); continue; }
+          if (cmd === 'C') {
+            const x1 = +toks[i], y1 = +toks[i + 1], x2 = +toks[i + 2], y2 = +toks[i + 3], x = +toks[i + 4], y = +toks[i + 5]; i += 6;
+            for (let k = 1; k <= SEG; k++) { const t2 = k / SEG, u = 1 - t2, a = u * u * u, b = 3 * u * u * t2, c = 3 * u * t2 * t2, d = t2 * t2 * t2; push(a * cx + b * x1 + c * x2 + d * x, a * cy + b * y1 + c * y2 + d * y); }
+            cx = x; cy = y; continue;
+          }
+          i++;
+        }
+        const n = PX.length, cum = new Float64Array(n);
+        for (let k = 1; k < n; k++) cum[k] = cum[k - 1] + Math.hypot(PX[k] - PX[k - 1], PY[k] - PY[k - 1]);
+        const f = L / cum[n - 1], UN = 14400, UX = new Float32Array(UN + 1), UY = new Float32Array(UN + 1);
+        let j = 0;
+        for (let k = 0; k <= UN; k++) {
+          const target = k / UN * L / f;
+          while (j < n - 2 && cum[j + 1] < target) j++;
+          const seg = cum[j + 1] - cum[j] || 1, u = Math.min(1, Math.max(0, (target - cum[j]) / seg));
+          UX[k] = PX[j] + (PX[j + 1] - PX[j]) * u; UY[k] = PY[j] + (PY[j + 1] - PY[j]) * u;
+        }
+        return s => {
+          let q = s % L; if (q < 0) q += L;
+          const g = q / L * UN; let k = g | 0; if (k >= UN) k = UN - 1;
+          const u = g - k;
+          return { x: UX[k] + (UX[k + 1] - UX[k]) * u, y: UY[k] + (UY[k + 1] - UY[k]) * u };
+        };
+      })();
+
+      // Sample path for high-precision nearest search
+      const SAMPLE_PTS = 1440;
+      const ptsX = new Float32Array(SAMPLE_PTS), ptsY = new Float32Array(SAMPLE_PTS);
+      for (let i = 0; i < SAMPLE_PTS; i++) {
+        const p = gpl(i / SAMPLE_PTS * L);
+        ptsX[i] = p.x; ptsY[i] = p.y;
+      }
+
+      // Date utility helpers (self-contained and safe against script load order)
+      const p2 = v => String(v).padStart(2, '0');
+      const getSystemClockDate = () => {
+        const n = new Date();
+        return n.getFullYear() + '-' + p2(n.getMonth() + 1) + '-' + p2(n.getDate());
+      };
+      const safeParseYmd = v => {
+        if (!v) v = getSystemClockDate();
+        const [y, m, d] = String(v).split('-').map(Number);
+        return new Date(y, m - 1, d);
+      };
+      const safeYmdOf = d => {
+        return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
+      };
+      const safePretty = v => {
+        const MONS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+        const d = safeParseYmd(v);
+        return d.getDate() + ' ' + MONS[d.getMonth()] + ' ' + d.getFullYear();
+      };
+      window.parseYmd = safeParseYmd;
+      window.ymdOf = safeYmdOf;
+      window.pretty = safePretty;
+      if (!window.clockDate) window.clockDate = getSystemClockDate;
+
+      // Reference day = "today" at anchorYmd. T = minutes: 1440 = start of today, 0 = start of yesterday, T < 0 = older days (unbounded past). Future ends at maxT.
+      let anchorYmd = window.viewDate || getSystemClockDate();
+      let maxT = 4319;
+      const MS_DAY = 864e5;
+      const mod = (a, n) => ((a % n) + n) % n;
+      const shiftCache = new Map();
+      const shiftOf = d => { let v = shiftCache.get(d); if (v === undefined) { v = Math.round((safeParseYmd(d) - safeParseYmd(anchorYmd)) / MS_DAY); shiftCache.set(d, v); } return v; };
+      const ymdAt = k => { const b = safeParseYmd(anchorYmd); b.setDate(b.getDate() + k); return safeYmdOf(b); };
+      const dayIdxOf = t => Math.floor(t / 1440) - 1;
+      const dayWord = k => k === 0 ? 'Today' : k === -1 ? 'Yesterday' : k === 1 ? 'Tomorrow' : null;
+      const dayText = k => { const w = dayWord(k); return w ? w.toLowerCase() : safePretty(ymdAt(k)); };
+      const clsOf = k => k < 0 ? 'yesterday' : (k === 0 ? 'today' : 'tomorrow');
+      function getRange() {
+        return { anchorYmd, yestYmd: ymdAt(-1), todayYmd: anchorYmd, tomYmd: ymdAt(1), yestPretty: safePretty(ymdAt(-1)), todayPretty: safePretty(anchorYmd), tomPretty: safePretty(ymdAt(1)) };
+      }
+      const NSel = (tag, at) => { const n = document.createElementNS(NS, tag); if (at) for (const k in at) n.setAttribute(k, at[k]); return n; };
+
+      const nowClock = typeof window.clockNow === 'function' ? new Date(window.clockNow().iso) : new Date();
+      let T = 1440 + nowClock.getHours() * 60 + nowClock.getMinutes();   // current (eased) position
+      let Tt = T;                                                          // target position
+      let lastDayIdx = 0;
+
+      // Pool of 48 tick lines and 48 hour text labels
+      ticksG.replaceChildren();
+      const tickLines = [], tickLabels = [];
+      for (let i = 0; i < HOURS; i++) { const ln = document.createElementNS(NS, 'line'); ticksG.appendChild(ln); tickLines.push(ln); }
+      for (let i = 0; i < HOURS; i++) { const t = document.createElementNS(NS, 'text'); ticksG.appendChild(t); tickLabels.push(t); }
+
+      // Pool of minor ticks (3 per hour: 15, 30, 45 minutes)
+      const minTicksG = document.createElementNS(NS, 'g');
+      minTicksG.id = 'tl-min';
+      ticksG.insertBefore(minTicksG, tickLines[0]);
+      const minorTickLines = [];
+      const NUM_MIN_TICKS = HOURS * 3;
+      for (let i = 0; i < NUM_MIN_TICKS; i++) {
+        const ln = document.createElementNS(NS, 'line');
+        ln.setAttribute('class', 'mt');
+        minTicksG.appendChild(ln);
+        minorTickLines.push(ln);
+      }
+
+      // 3 day badges that ride on the line at midnights
+      if (dayBadgesG) dayBadgesG.replaceChildren();
+      const dayBadgeEls = [0, 1, 2].map(() => {
+        const g = NSel('g', { class: 'tl-day-badge' });
+        g.appendChild(NSel('rect', { x: -64, y: -16, width: 128, height: 32 }));
+        const text = NSel('text', { x: 0, y: 1 });
+        g.appendChild(text); g._t = text;
+        if (dayBadgesG) dayBadgesG.appendChild(g);
+        return g;
+      });
+
+      // Lookup table of the path (position, normal, tangent): replaces thousands of getPointAtLength calls per frame
+      const K = L / 2880;                              // path units per minute
+      const TN = 5760;
+      const TX_ = new Float32Array(TN + 1), TY_ = new Float32Array(TN + 1), TNX = new Float32Array(TN + 1), TNY = new Float32Array(TN + 1), TTX = new Float32Array(TN + 1), TTY = new Float32Array(TN + 1);
+      const TNC = new Uint8Array(TN + 1), TNXR = new Uint8Array(TN + 1);
+      for (let i = 0; i <= TN; i++) {
+        const s = (i % TN) / TN * L;
+        const p = gpl(s), a = gpl(((s - 2) % L + L) % L), b = gpl((s + 2) % L);
+        let tx = b.x - a.x, ty = b.y - a.y; const m = Math.hypot(tx, ty) || 1; tx /= m; ty /= m;
+        let nx = -ty, ny = tx;
+        const c = p.x < CROSS.x ? { x: 826, y: 855 } : { x: 1655, y: 855 };
+        if ((c.x - p.x) * nx + (c.y - p.y) * ny < 0) { nx = -nx; ny = -ny; }
+        TX_[i] = p.x; TY_[i] = p.y; TNX[i] = nx; TNY[i] = ny; TTX[i] = tx; TTY[i] = ty;
+        const dc = Math.hypot(p.x - CROSS.x, p.y - CROSS.y);
+        TNC[i] = dc < 60 ? 1 : 0; TNXR[i] = dc < 200 ? 1 : 0;
+      }
+      const P = { x: 0, y: 0, nx: 0, ny: 0, tx: 0, ty: 0, nearCross: false, nearX: false };
+      function samp(s) {
+        let f = s % L; if (f < 0) f += L;
+        f = f / L * TN; let i = f | 0; if (i >= TN) i = TN - 1;
+        const u = f - i, j = i + 1, n = u < 0.5 ? i : j;
+        P.x = TX_[i] + (TX_[j] - TX_[i]) * u; P.y = TY_[i] + (TY_[j] - TY_[i]) * u;
+        P.nx = TNX[i] + (TNX[j] - TNX[i]) * u; P.ny = TNY[i] + (TNY[j] - TNY[i]) * u;
+        P.tx = TTX[n]; P.ty = TTY[n]; P.nearCross = TNC[n] === 1; P.nearX = TNXR[n] === 1;
+        return P;
+      }
+
+      const pad = n => String(n).padStart(2, '0');
+      const clock = m => { m = ((m % 1440) + 1440) % 1440; return pad(Math.floor(m / 60) % 24) + ':' + pad(m % 60); };
+      const dur = m => Math.floor(m / 60) + 'h ' + pad(m % 60) + 'm';
+      const toSvg = e => {
+        const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
+        return pt.matrixTransform(svg.getScreenCTM().inverse());
+      };
+
+      const star = document.getElementById('tl-halo'), hzG = document.getElementById('hzG');
+      // The halo uses big blurred filters + a mask: painting it is by far the most expensive thing on this slide.
+      // So it is not painted at all while invisible or while the timeline is moving; it comes back once things settle.
+      // Instead of 3 full-canvas Gaussian blurs, the glow is a stack of plain strokes whose opacities reproduce the blurred profile.
+      const haloF = [];
+      const haloUses = (() => {
+        const HZ = [[150, .30, 34], [78, .42, 15], [30, .70, 6], [10, .90, 6]];                 // [stroke width, opacity, blur sigma] of the original layers
+        const erf = x => { const t = 1 / (1 + .3275911 * Math.abs(x)), y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - .284496736) * t + .254829592) * t * Math.exp(-x * x); return x >= 0 ? y : -y; };
+        const Phi = z => .5 * (1 + erf(z / Math.SQRT2));
+        const prof = d => { let Tr = 1; for (const [w, a, sg] of HZ) { const h = w / 2; Tr *= 1 - a * (Phi((h - d) / sg) - Phi((-h - d) / sg)); } return 1 - Tr; };
+        const fOf = r => r >= 75 ? 0 : r >= 39 ? .25 * (75 - r) / 36 : r >= 15 ? .25 + .35 * (39 - r) / 24 : .6 + .3 * Math.min(1, (15 - r) / 10);
+        // N layers placed where the target profile crosses N equal brightness steps, so every step is as small as it can be (no visible bands)
+        const N = 48, Amax = prof(0) * .999, rad = [];
+        for (let k = 1; k <= N; k++) { const A = Amax * k / (N + 1); let lo = 0, hi = 260; for (let it = 0; it < 30; it++) { const m = (lo + hi) / 2; if (prof(m) > A) lo = m; else hi = m; } rad.push((lo + hi) / 2); }
+        star.replaceChildren();
+        const out = []; let prevA = 0;
+        for (let k = 0; k < N; k++) {
+          const A = Amax * (k + 1) / (N + 1), a = Math.max(0, 1 - (1 - A) / (1 - prevA)); prevA = A;
+          const u = document.createElementNS(NS, 'use');
+          u.setAttribute('href', '#tl-path'); u.setAttribute('stroke', '#8cbcff'); u.setAttribute('stroke-width', (rad[k] * 2).toFixed(1)); u.setAttribute('stroke-opacity', a.toFixed(4));
+          star.appendChild(u); out.push(u); haloF.push(fOf(rad[k]));
+        }
+        return out;
+      })();
+      const hzClipC = document.getElementById('hzClipC');
+      let haloBusy = false, lastPtr = null;
+      star.style.display = 'none';
+      const setHalo = o => {
+        if (haloBusy) o = 0;
+        star.style.opacity = o;
+        const d = +o > 0.01 ? '' : 'none';
+        if (star.style.display !== d) star.style.display = d;
+      };
+      const haloMove = () => { if (!haloBusy) { haloBusy = true; setHalo(0); } };
+      const haloSettle = () => { if (haloBusy) { haloBusy = false; if (lastPtr) trackDot(lastPtr); } };
+      const opts = document.getElementById('opts'), ui2 = document.getElementById('ui2');
+      const recG = document.getElementById('tl-records'), seekG = document.getElementById('tl-seek');
+      const prev = document.getElementById('tl-prev'), skStart = document.getElementById('sk-start'), skEnd = document.getElementById('sk-end');
+      let touchMin = 0, seek = null, viewing = null, viewQ = null;
+
+      // Update the entire rotating timeline
+      function renderRotatingTimeline() {
+        // 1. active day -> date pill, viewDate, totals
+        const dayIdx = dayIdxOf(T);
+        if (dayIdx !== lastDayIdx) {
+          lastDayIdx = dayIdx;
+          const dayYmd = ymdAt(dayIdx), word = dayWord(dayIdx);
+          const dtText = document.getElementById('tlDateText');
+          if (dtText) {
+            dtText.textContent = safePretty(dayYmd) + (word ? '\n' + word : '');
+            dtText.classList.remove('pulse'); void dtText.offsetWidth; dtText.classList.add('pulse');
+            const dtPill = document.getElementById('tlDate');
+            if (dtPill) {
+              if (dayIdx < 0) { dtPill.style.borderColor = 'rgba(255, 184, 107, 0.5)'; dtPill.style.boxShadow = '0 0 18px rgba(255, 184, 107, 0.25)'; }
+              else if (dayIdx > 0) { dtPill.style.borderColor = 'rgba(100, 210, 255, 0.5)'; dtPill.style.boxShadow = '0 0 18px rgba(100, 210, 255, 0.25)'; }
+              else { dtPill.style.borderColor = 'rgba(255, 255, 255, 0.45)'; dtPill.style.boxShadow = '0 0 18px rgba(255, 255, 255, 0.22)'; }
+            }
+          }
+          window.viewDate = dayYmd;
+          renderTotals(dayYmd);
+          updTodayBtn(dayIdx);
+        }
+
+        // 2. hour ticks + labels (table lookup, cached class/text)
+        const Hc = Math.round(T / 60);
+        for (let i = 0; i < HOURS; i++) {
+          const H = Hc - 23 + i, tH = H * 60, ln = tickLines[i], t = tickLabels[i];
+          if (tH > maxT + 1) {
+            if (!ln._h) { ln.style.display = 'none'; ln._h = 1; }
+            if (t._v !== '') { t.textContent = ''; t._v = ''; }
+            continue;
+          }
+          const dt = tH - T, p = samp(dt * K);
+          const dayClass = clsOf(dayIdxOf(tH)), hd = mod(H, 24), major = hd % 6 === 0, len = major ? 28 : 16;
+          let lx, ly;
+          if (p.nearCross) {
+            if (!ln._h) { ln.style.display = 'none'; ln._h = 1; }
+            lx = CROSS.x + (p.tx > 0 ? -75 : 75); ly = CROSS.y + (p.ty > 0 ? -25 : 25);
+          } else {
+            if (ln._h) { ln.style.display = ''; ln._h = 0; }
+            ln.setAttribute('x1', p.x); ln.setAttribute('y1', p.y);
+            ln.setAttribute('x2', p.x + p.nx * len); ln.setAttribute('y2', p.y + p.ny * len);
+            const cn = 'tick ' + dayClass + (major ? ' major' : '') + (Math.abs(dt) <= 25 ? ' on' : '');
+            if (ln._c !== cn) { ln.setAttribute('class', cn); ln._c = cn; }
+            const off = p.nearX ? -(len + 20) : (major ? 46 : 38);
+            lx = p.x - p.nx * off; ly = p.y - p.ny * off;
+          }
+          t.setAttribute('x', lx); t.setAttribute('y', ly);
+          const tc = 'tl-label ' + dayClass + (major ? ' major' : '');
+          if (t._c !== tc) { t.setAttribute('class', tc); t._c = tc; }
+          if (t._v !== hd) { t.textContent = hd; t._v = hd; }
+        }
+
+        // 3. minor ticks
+        let mIdx = 0;
+        for (let i = 0; i < HOURS; i++) {
+          const H = Hc - 23 + i;
+          for (let step = 1; step <= 3; step++) {
+            const mln = minorTickLines[mIdx++], tm = H * 60 + step * 15;
+            if (tm > maxT + 1) { if (!mln._h) { mln.style.display = 'none'; mln._h = 1; } continue; }
+            const p = samp((tm - T) * K);
+            if (p.nearCross) { if (!mln._h) { mln.style.display = 'none'; mln._h = 1; } continue; }
+            if (mln._h) { mln.style.display = ''; mln._h = 0; }
+            const half = step === 2, mLen = half ? 11 : 7;
+            const cn = 'mt ' + clsOf(dayIdxOf(tm)) + (half ? ' half' : '');
+            if (mln._c !== cn) { mln.setAttribute('class', cn); mln._c = cn; }
+            mln.setAttribute('x1', p.x); mln.setAttribute('y1', p.y);
+            mln.setAttribute('x2', p.x + p.nx * mLen); mln.setAttribute('y2', p.y + p.ny * mLen);
+          }
+        }
+
+        // 4. day badges at midnights near the focal point (any day, past included)
+        const m0 = Math.floor(T / 1440) * 1440;
+        for (let i = 0; i < 3; i++) {
+          const m = m0 + (i - 1) * 1440, el = dayBadgeEls[i], dlt = m - T;
+          if (dlt < -1440 || dlt > 1440 || m > maxT + 1) { if (!el._h) { el.style.display = 'none'; el._h = 1; } continue; }
+          if (el._h) { el.style.display = ''; el._h = 0; }
+          const k = dayIdxOf(m), p = samp(dlt * K);
+          el.setAttribute('transform', 'translate(' + (p.x - p.nx * 52) + ' ' + (p.y - p.ny * 52) + ')');
+          const lab = (dayWord(k) || safePretty(ymdAt(k))).toUpperCase(), cn = 'tl-day-badge ' + clsOf(k);
+          if (el._l !== lab) { el._t.textContent = lab; el._l = lab; }
+          if (el._c !== cn) { el.setAttribute('class', cn); el._c = cn; }
+        }
+
+        // 5. marker, records, seek bar
+        const hr = Math.floor(mod(T, 1440) / 60);
+        if (marker._v !== hr) { marker.setAttribute('aria-valuenow', hr); marker._v = hr; }
+        renderRecords();
+        updateOutline();
+        if (seek) drawSeek(); else if (viewing && viewQ) drawSeek(viewQ);
+      }
+
+      // Line colour: everything before the real "now" is #ff6100, everything after is #00563b. The split rides along with the rotation.
+      const outPast = document.getElementById('tl-past'), outToday = document.getElementById('tl-today'), outFut = document.getElementById('tl-fut');
+      let nowAbsC = 0, nowAbsAt = -1e9;
+      function nowAbs() {
+        const pn = performance.now();
+        if (pn - nowAbsAt > 1000) {
+          nowAbsAt = pn;
+          const n = new Date(typeof window.clockNow === 'function' ? window.clockNow().iso : Date.now());
+          const ymd = typeof window.clockDate === 'function' ? window.clockDate() : getSystemClockDate();
+          nowAbsC = 1440 + shiftOf(ymd) * 1440 + n.getHours() * 60 + n.getMinutes() + n.getSeconds() / 60;
+        }
+        return nowAbsC;
+      }
+      function setDash(el, start, len) {
+        const v = len <= 0.01 ? '0 ' + L : (len >= L ? L + ' 0' : len + ' ' + (L - len)), o = -start;
+        if (el._d !== v) { el.setAttribute('stroke-dasharray', v); el._d = v; }
+        if (el._o !== o) { el.setAttribute('stroke-dashoffset', o); el._o = o; }
+      }
+      // colours: older days orange, today white, later days green; 3 h wide gradient zones (small coloured dashes) at both midnights
+      const C_PAST = [255, 97, 0], C_TODAY = [255, 255, 255], C_FUT = [0, 86, 59], BZ = 90, BN = 12;
+      const lerpC = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t), rgbS = c => 'rgb(' + c.map(Math.round).join(',') + ')';
+      const cAt = t => t <= 1440 - BZ ? C_PAST : t < 1440 + BZ ? lerpC(C_PAST, C_TODAY, (t - 1440 + BZ) / (2 * BZ))
+        : t <= 2880 - BZ ? C_TODAY : t < 2880 + BZ ? lerpC(C_TODAY, C_FUT, (t - 2880 + BZ) / (2 * BZ)) : C_FUT;
+      const blendEls = [];
+      for (let z = 0; z < 2; z++) for (let i = 0; i < BN; i++) {
+        const el = NSel('use', { href: '#tl-path', stroke: rgbS(lerpC(z ? C_TODAY : C_PAST, z ? C_FUT : C_TODAY, (i + .5) / BN)) });
+        outPast.parentNode.appendChild(el); blendEls.push(el);
+      }
+      const clLoop = v => Math.min(2880, Math.max(0, v));
+      const seg = (el, lo, hi) => { lo = clLoop(lo); hi = clLoop(hi); setDash(el, mod(L / 2 + lo * K, L), (hi - lo) * K); };
+      function updateOutline() {
+        const u1 = 2880 - T, u2 = 4320 - T, w = 2 * BZ / BN;          // loop coordinate (minutes from T-24h) of the two midnights
+        seg(outPast, 0, u1 - BZ); seg(outToday, u1 + BZ, u2 - BZ); seg(outFut, u2 + BZ, 2880);
+        for (let z = 0; z < 2; z++) for (let i = 0; i < BN; i++) { const lo = (z ? u2 : u1) - BZ + i * w; seg(blendEls[z * BN + i], lo, lo + w + 1); }
+      }
+
+      // Saved entries stay on the timeline. Nodes are built once and only moved per frame (no innerHTML, no blur filters).
+      const ICON = {
+        meals: '<path d="M6 3v7a2 2 0 0 0 2 2v9M10 3v7a2 2 0 0 1-2 2M17 3c-2 1.5-3 4-3 7v3h3v8"/>',
+        drop: '<path d="M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z"/>',
+        run: '<circle cx="13" cy="4" r="1"/><path d="M4 17l5 1l.75-1.5M15 21v-4l-4-3l1-6M7 12V9l5-1l3 3l3 1"/>'
