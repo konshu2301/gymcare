@@ -1298,3 +1298,436 @@
       margin-bottom: 8px;
       font-size: 11px
     }
+
+    .pbar .sp {
+      margin-left: auto
+    }
+
+    /* ====== MODAL / TOAST ====== */
+    #modal {
+      position: absolute;
+      inset: 0;
+      z-index: 40;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      background: rgba(0, 0, 0, .6);
+      backdrop-filter: blur(8px)
+    }
+
+    #modal.on {
+      display: flex;
+      animation: uiBloomIn .3s var(--ease) both
+    }
+
+    #modal .box {
+      width: min(640px, 86%);
+      max-height: 84%;
+      overflow: auto;
+      background: var(--shell);
+      border-radius: 44px;
+      padding: 26px 30px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      border: 2px solid var(--line)
+    }
+
+    #modal .box h3 {
+      margin: 0;
+      font-weight: 400;
+      font-size: 15px
+    }
+
+    #modal .acts {
+      display: flex;
+      gap: 10px;
+      justify-content: flex-end;
+      margin-top: 6px
+    }
+
+    pre.code {
+      margin: 0;
+      background: var(--panel);
+      border-radius: 22px;
+      padding: 14px 18px;
+      font: 300 11px/1.55 ui-monospace, Consolas, monospace;
+      white-space: pre-wrap;
+      word-break: break-all;
+      max-height: 300px;
+      overflow: auto
+    }
+
+    #toast {
+      position: absolute;
+      left: 50%;
+      bottom: 26px;
+      transform: translate(-50%, 20px);
+      z-index: 50;
+      background: var(--shell);
+      border: 2px solid var(--line2);
+      border-radius: 999px;
+      padding: 8px 22px;
+      font-size: 12px;
+      opacity: 0;
+      pointer-events: none;
+      transition: all .35s var(--ease)
+    }
+
+    #toast.on {
+      opacity: 1;
+      transform: translate(-50%, 0)
+    }
+
+    @media(prefers-reduced-motion:reduce) {
+      * {
+        animation-duration: .01ms !important;
+        transition-duration: .01ms !important
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <div id="shell" class="tg-open">
+    <div class="drag-region"></div>
+    <div id="winControls">
+      <button id="bClose" title="Close"><svg viewBox="0 0 6 6"><path d="M1 1l4 4M5 1l-4 4" /></svg></button>
+      <button id="bMin" title="Minimise"><svg viewBox="0 0 6 6"><path d="M.7 3h4.6" /></svg></button>
+      <button id="bMax" title="Maximise"><svg viewBox="0 0 6 6"><path class="tri" d="M2.8.8h2.4v2.4zM.8 2.8v2.4h2.4z" /></svg></button>
+    </div>
+    <div class="bz bz1"></div><div class="bz bz2"></div><div class="bz bz3"></div><div class="bz bz4"></div><div class="bz bz5"></div>
+    <div id="screen">
+    <header>
+      <div class="brand"><img src="/public/GC_logo.svg" alt="" onerror="this.style.display='none'"><b>GymAI
+          Studio</b><small>model lab</small></div>
+      <div class="status" id="status"></div>
+    </header>
+    <main id="main">
+      <section class="view" id="v-overview"></section>
+      <section class="view" id="v-play"></section>
+      <section class="view" id="v-compare"></section>
+      <section class="view" id="v-presets"></section>
+      <section class="view" id="v-models"></section>
+      <section class="view" id="v-logs"></section>
+    </main>
+    <!-- toggle bar (same pill as the app's slide toggle) with the tab wheel inside -->
+    <div id="toggle" class="gl" role="group" aria-label="Studio sections">
+      <div class="tg-in">
+        <div class="tg-knob"></div>
+        <div id="tgWheel" class="no-scroll" tabindex="0" role="spinbutton" aria-label="Section"></div>
+      </div>
+    </div>
+    <button id="tgTab" type="button" aria-controls="toggle" aria-expanded="true" aria-label="Show or hide section switch"
+      title="Sections">
+      <svg viewBox="0 0 50 234" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <path d="M49.5 118C49.5 140.091 49.5 207 49.5 234C49.5 155.5 0 153.5 0 118C0 82.5 44.5 93.5 49.5 0C49.5 20 49.5 95.9086 49.5 118Z" fill="#171717" />
+        <path class="tg-chev" d="M39.5693 100.246L26.0667 114.674C25.0513 115.759 24.9833 117.424 25.9067 118.588L38.998 135.094" fill="none" stroke-width="11" stroke-linecap="round" />
+      </svg>
+    </button>
+    </div>
+    <div id="modal">
+      <div class="box" id="modalBox"></div>
+    </div>
+    <div id="toast"></div>
+  </div>
+  <script>
+    (() => {
+      'use strict';
+      // ───────────────────────── tiny helpers ─────────────────────────
+      const $ = (s, r = document) => r.querySelector(s);
+      const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+      function h(tag, attrs, ...kids) {
+        const e = document.createElement(tag);
+        for (const [k, v] of Object.entries(attrs || {})) {
+          if (v == null || v === false) continue;
+          if (k === 'class') e.className = v;
+          else if (k === 'style') e.style.cssText = v;
+          else if (k === 'html') e.innerHTML = v;
+          else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+          else e.setAttribute(k, v === true ? '' : v);
+        }
+        for (const c of kids.flat(Infinity)) { if (c == null || c === false) continue; e.append(c.nodeType ? c : String(c)); }
+        return e;
+      }
+      const isNum = v => typeof v === 'number' && isFinite(v);
+      const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+      const fmtMs = v => !isNum(v) ? '—' : v < 1000 ? Math.round(v) + ' ms' : (v / 1000).toFixed(v < 10000 ? 2 : 1) + ' s';
+      const fmtN = (v, d = 0) => !isNum(v) ? '—' : v.toLocaleString(undefined, { maximumFractionDigits: d });
+      const fmtBytes = b => !isNum(b) ? '—' : b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : (b / 1e6).toFixed(0) + ' MB';
+      const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+      const sum = a => a.filter(isNum).reduce((s, v) => s + v, 0);
+      const mean = a => { a = a.filter(isNum); return a.length ? sum(a) / a.length : null; };
+      const pctile = (arr, p) => { const a = arr.filter(isNum).sort((x, y) => x - y); if (!a.length) return null; const i = (a.length - 1) * p, lo = Math.floor(i), hi = Math.ceil(i); return a[lo] + (a[hi] - a[lo]) * (i - lo); };
+      const when = t => { const d = new Date(t); return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }); };
+      const clone = o => JSON.parse(JSON.stringify(o));
+
+      // ───────────────────────── state ─────────────────────────
+      const S = {
+        spec: [], info: null, models: [], ps: null, presets: [], calls: [], truncated: false, guards: [],
+        range: 24, fModel: '', fPurpose: '', fStatus: '', live: true,
+        view: 'overview', model: '', sys: '', multi: true, chat: [], busy: null, P: null,
+        cmp: { cands: [{ model: '', preset: '' }, { model: '', preset: '__default' }], prompt: '', sys: '', runs: 3, results: null, busy: null, note: '' },
+        pe: { id: '', name: '', description: '', model: '', system_extra: '', system_mode: 'append', P: null }
+      };
+      const TABS = [['overview', 'Overview'], ['play', 'Playground'], ['compare', 'Compare'], ['presets', 'Tuning'], ['models', 'Models'], ['logs', 'Logs']];
+
+      // ───────────────────────── api ─────────────────────────
+      async function api(path, opt = {}) {
+        const init = { method: opt.method || 'GET' };
+        if (opt.body !== undefined) { init.headers = { 'Content-Type': 'application/json' }; init.body = JSON.stringify(opt.body); }
+        const r = await fetch('/studio/api' + path, init);
+        let j = null; try { j = await r.json(); } catch { }
+        if (!r.ok) throw new Error((j && j.error) || r.statusText || 'request failed');
+        return j;
+      }
+      async function stream(path, body, onLine, signal) {
+        const r = await fetch('/studio/api' + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal });
+        if (!r.ok) { let j = null; try { j = await r.json(); } catch { } throw new Error((j && j.error) || r.statusText); }
+        const rd = r.body.getReader(), dec = new TextDecoder(); let buf = '';
+        for (; ;) {
+          const { done, value } = await rd.read(); if (done) break;
+          buf += dec.decode(value, { stream: true });
+          let i; while ((i = buf.indexOf('\n')) >= 0) { const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (line) { let o = null; try { o = JSON.parse(line); } catch { } if (o) onLine(o); } }
+        }
+      }
+
+      // ───────────────────────── toast + modal ─────────────────────────
+      let toastT = 0;
+      function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 2600); }
+      function openModal(box) { const m = $('#modal'); $('#modalBox').replaceChildren(...box); m.classList.add('on'); }
+      function closeModal() { $('#modal').classList.remove('on'); }
+      function ask(title, fields, okLabel = 'OK') {
+        return new Promise(res => {
+          const inputs = fields.map(f => {
+            const el = f.type === 'textarea' ? h('textarea', { class: 'field', rows: 4 }) : h('input', { class: 'field', type: f.type || 'text', placeholder: f.placeholder || '' });
+            el.value = f.value || '';
+            return { f, el };
+          });
+          const done = v => { closeModal(); res(v); };
+          const ok = h('button', { class: 'btn pri', onclick: () => done(Object.fromEntries(inputs.map(({ f, el }) => [f.key, el.value.trim()]))) }, okLabel);
+          openModal([h('h3', {}, title), ...inputs.map(({ f, el }) => h('div', {}, h('label', { class: 'lbl' }, f.label), el)),
+          h('div', { class: 'acts' }, h('button', { class: 'btn', onclick: () => done(null) }, 'Cancel'), ok)]);
+          if (inputs[0]) inputs[0].el.focus();
+        });
+      }
+      const confirmBox = (title, text, okLabel = 'Delete') => new Promise(res => {
+        const done = v => { closeModal(); res(v); };
+        openModal([h('h3', {}, title), h('div', { class: 'hint' }, text), h('div', { class: 'acts' }, h('button', { class: 'btn', onclick: () => done(false) }, 'Cancel'), h('button', { class: 'btn dng', onclick: () => done(true) }, okLabel))]);
+      });
+      document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+      $('#modal').addEventListener('pointerdown', e => { if (e.target.id === 'modal') closeModal(); });
+
+      // ───────────────────────── tuning parameters (shared by playground / compare / presets) ─────────────────────────
+      function newParams() {
+        const P = { on: {}, val: {}, think: null, format: '', keep: '' };
+        for (const s of S.spec) P.val[s.key] = Array.isArray(s.def) ? [...s.def] : s.def;
+        return P;
+      }
+      function loadParams(P, p) {
+        p = p || {}; const o = p.options || {};
+        for (const s of S.spec) {
+          if (o[s.key] !== undefined) { P.on[s.key] = true; P.val[s.key] = o[s.key]; }
+          else { P.on[s.key] = false; P.val[s.key] = Array.isArray(s.def) ? [...s.def] : s.def; }
+        }
+        P.think = typeof p.think === 'boolean' ? p.think : null;
+        P.format = p.format === 'json' ? 'json' : '';
+        P.keep = p.keep_alive || '';
+      }
+      const optionsOf = P => { const o = {}; for (const s of S.spec) if (P.on[s.key]) o[s.key] = P.val[s.key]; return o; };
+      const requestOf = P => ({ options: optionsOf(P), think: P.think === null ? undefined : P.think, format: P.format === 'json' ? 'json' : undefined, keep_alive: P.keep || undefined });
+      const overrides = P => Object.keys(optionsOf(P)).length;
+
+      function seg(items, get, set) {
+        const wrap = h('div', { class: 'seg' });
+        const draw = () => wrap.replaceChildren(...items.map(([v, l]) => h('button', { type: 'button', class: get() === v ? 'on' : '', onclick: () => { set(v); draw(); } }, l)));
+        draw(); return wrap;
+      }
+
+      function paramPanel(P, onChange) {
+        const root = h('div', {});
+        const count = h('span', {});
+        const upd = () => { count.textContent = overrides(P) + ' override' + (overrides(P) === 1 ? '' : 's') + (P.think !== null || P.format || P.keep ? ' + request settings' : ''); };
+        const changed = () => { upd(); if (onChange) onChange(); };
+        root.append(h('div', { class: 'pbar' }, count,
+          h('span', { class: 'sp' }), h('button', { class: 'btn sm', type: 'button', title: 'Back to model defaults', onclick: () => { loadParams(P, {}); root.replaceWith(paramPanel(P, onChange)); changed(); } }, 'Reset all')));
+        const groups = [...new Set(S.spec.map(s => s.group))];
+        for (const g of groups) {
+          const det = h('details', { class: 'pg', open: g === 'Sampling' || g === 'Length & context' }, h('summary', {}, g));
+          for (const s of S.spec.filter(x => x.group === g)) det.append(paramRow(P, s, changed));
+          root.append(det);
+        }
+        const req = h('details', { class: 'pg', open: true }, h('summary', {}, 'Request'));
+        req.append(
+          h('div', { class: 'prow on' }, h('span', {}), h('span', { class: 'plab', title: 'Let reasoning models think before answering. Default = leave to the model.' }, 'Thinking'),
+            h('div', { class: 'ctl' }, seg([[null, 'default'], [true, 'on'], [false, 'off']], () => P.think, v => { P.think = v; changed(); }))),
+          h('div', { class: 'prow on' }, h('span', {}), h('span', { class: 'plab', title: 'Force valid JSON output.' }, 'Output format'),
+            h('div', { class: 'ctl' }, seg([['', 'text'], ['json', 'JSON']], () => P.format, v => { P.format = v; changed(); }))),
+          h('div', { class: 'prow on' }, h('span', {}), h('span', { class: 'plab', title: 'How long the model stays in memory after the call. 0 unloads now, -1 keeps it forever.' }, 'Keep loaded'),
+            h('div', { class: 'ctl' }, (() => { const i = h('input', { class: 'field', placeholder: 'default · e.g. 5m, 1h, -1', list: 'kaList' }); i.value = P.keep; i.addEventListener('input', () => { P.keep = i.value.trim(); changed(); }); return i; })()))
+        );
+        root.append(req);
+        upd();
+        return root;
+      }
+
+      function paramRow(P, s, changed) {
+        const k = s.key, row = h('div', { class: 'prow' + (P.on[k] ? ' on' : '') + (s.type === 'list' ? ' list' : '') });
+        const tog = h('button', { class: 'tog', type: 'button', role: 'switch', title: 'Override the model default' });
+        const setOn = v => { P.on[k] = v; row.classList.toggle('on', v); tog.setAttribute('aria-checked', String(v)); lock(); };
+        let lock = () => { };
+        tog.setAttribute('aria-checked', String(!!P.on[k]));
+        tog.addEventListener('click', () => { setOn(!P.on[k]); changed(); });
+        const defTxt = Array.isArray(s.def) ? 'none' : String(s.def);
+        row.append(tog, h('span', { class: 'plab', title: s.help }, s.label, ' ', h('em', {}, 'default ' + defTxt)));
+        const ctl = h('div', { class: 'ctl' });
+
+        if (s.type === 'bool') {
+          ctl.append(seg([[true, 'on'], [false, 'off']], () => !!P.val[k], v => { P.val[k] = v; setOn(true); changed(); }));
+        } else if (s.type === 'list') {
+          const chips = h('div', { class: 'chips' });
+          const inp = h('input', { class: 'field', placeholder: 'type a sequence, press Enter' });
+          const draw = () => chips.replaceChildren(...P.val[k].map((t, i) => h('button', { class: 'xchip', type: 'button', title: 'Remove', onclick: () => { P.val[k].splice(i, 1); draw(); P.on[k] = P.val[k].length > 0; setOn(P.on[k]); changed(); } }, t + '  ×')));
+          inp.addEventListener('keydown', e => { if (e.key === 'Enter' && inp.value.trim() && P.val[k].length < 8) { P.val[k].push(inp.value.trim().slice(0, 40)); inp.value = ''; draw(); setOn(true); changed(); e.preventDefault(); } });
+          ctl.append(inp, chips); draw();
+        } else {
+          const num = h('input', { class: 'field n', type: 'number', min: s.min, max: s.max, step: s.step || 1 }); num.value = P.val[k];
+          const commit = v => { v = clamp(+v, s.min, s.max); if (!isFinite(v)) return; P.val[k] = s.type === 'int' ? Math.round(v) : v; num.value = P.val[k]; setOn(true); changed(); };
+          num.addEventListener('change', () => { commit(num.value); if (rng) rng.value = P.val[k]; });
+          let rng = null;
+          if (k === 'seed') {
+            ctl.append(h('button', { class: 'btn sm', type: 'button', title: 'Random seed', onclick: () => { commit(Math.floor(Math.random() * 1e9)); } }, 'dice'), num);
+          } else if (k === 'num_ctx') {
+            const chips = h('div', { class: 'chips' }, [2048, 4096, 8192, 16384, 32768, 65536, 131072].filter(v => v >= s.min && v <= s.max).map(v => h('button', { class: 'xchip', type: 'button', onclick: () => commit(v) }, v >= 1024 ? (v / 1024) + 'k' : v)));
+            ctl.append(chips, num);
+          } else {
+            rng = h('input', { class: 'rng', type: 'range', min: s.min, max: s.max, step: s.step || 1 }); rng.value = P.val[k];
+            rng.addEventListener('input', () => { P.val[k] = +rng.value; num.value = rng.value; setOn(true); changed(); });
+            ctl.append(rng, num);
+          }
+          lock = () => { num.disabled = !P.on[k] && false; };   // inputs stay editable: typing a value ticks the override automatically
+        }
+        row.append(ctl);
+        return row;
+      }
+
+      // ───────────────────────── numbers behind every chart ─────────────────────────
+      function summarize(rows) {
+        const ok = rows.filter(r => r.success);
+        return {
+          n: rows.length, fail: rows.length - ok.length, okPct: rows.length ? ok.length / rows.length * 100 : null,
+          ttft50: pctile(ok.map(r => r.ttftMs), .5), ttft95: pctile(ok.map(r => r.ttftMs), .95),
+          tps: mean(ok.map(r => r.tokensPerSec)), ptps: mean(ok.map(r => r.promptTokensPerSec)),
+          total50: pctile(ok.map(r => r.totalDurationMs), .5), load: mean(ok.map(r => r.loadMs).filter(v => v > 0)),
+          pt: sum(rows.map(r => r.promptTokens)), ct: sum(rows.map(r => r.completionTokens)), ctx: mean(ok.map(r => r.contextUtilizationPct))
+        };
+      }
+      const filtered = () => S.calls.filter(r => (!S.fStatus || (S.fStatus === 'ok' ? r.success : !r.success)));
+      const groupBy = (rows, f) => { const m = new Map(); for (const r of rows) { const k = f(r); if (!m.has(k)) m.set(k, []); m.get(k).push(r); } return m; };
+
+      // SVG as strings (no namespace juggling)
+      function timeChart(rows, key, color, fmt) {
+        const w = 540, hgt = 176, L = 46, R = 10, T = 10, B = 22;
+        const pts = rows.filter(r => isNum(r[key])).map(r => ({ t: +new Date(r.at), v: r[key], m: r.model })).sort((a, b) => a.t - b.t);
+        if (!pts.length) return '<div class="empty">no data in this range</div>';
+        const t1 = Date.now(), t0 = t1 - S.range * 3600e3, vmax = (Math.max(...pts.map(p => p.v)) * 1.1) || 1;
+        const X = t => L + clamp((t - t0) / (t1 - t0), 0, 1) * (w - L - R), Y = v => T + (1 - v / vmax) * (hgt - T - B);
+        let g = '';
+        for (let i = 0; i <= 4; i++) { const v = vmax * i / 4, y = Y(v); g += `<line x1="${L}" x2="${w - R}" y1="${y}" y2="${y}" stroke="#262626" stroke-width="1"/><text x="${L - 6}" y="${y + 3}" text-anchor="end">${esc(fmt(v))}</text>`; }
+        for (let i = 0; i <= 3; i++) { const t = t0 + (t1 - t0) * i / 3; g += `<text x="${X(t)}" y="${hgt - 6}" text-anchor="${i === 0 ? 'start' : i === 3 ? 'end' : 'middle'}">${esc(S.range > 24 ? new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }))}</text>`; }
+        const dots = pts.map(p => `<circle cx="${X(p.t).toFixed(1)}" cy="${Y(p.v).toFixed(1)}" r="2.6" fill="${color}" fill-opacity=".7"><title>${esc(p.m)} · ${esc(fmt(p.v))} · ${esc(when(p.t))}</title></circle>`).join('');
+        const nb = 18, bw = (t1 - t0) / nb, line = [];
+        for (let i = 0; i < nb; i++) { const b = pts.filter(p => p.t >= t0 + i * bw && p.t < t0 + (i + 1) * bw).map(p => p.v); if (b.length) line.push(`${X(t0 + (i + .5) * bw).toFixed(1)},${Y(pctile(b, .5)).toFixed(1)}`); }
+        const med = line.length > 1 ? `<polyline points="${line.join(' ')}" fill="none" stroke="#fff" stroke-width="1.6" stroke-opacity=".85" stroke-linejoin="round"/>` : '';
+        return `<svg viewBox="0 0 ${w} ${hgt}" role="img" aria-label="${esc(key)} over time">${g}${dots}${med}</svg>`;
+      }
+      function volumeChart(rows) {
+        const w = 540, hgt = 150, L = 34, R = 10, T = 8, B = 20, nb = 24;
+        if (!rows.length) return '<div class="empty">no calls in this range</div>';
+        const t1 = Date.now(), t0 = t1 - S.range * 3600e3, bw = (t1 - t0) / nb, okc = Array(nb).fill(0), bad = Array(nb).fill(0);
+        for (const r of rows) { const i = clamp(Math.floor((+new Date(r.at) - t0) / bw), 0, nb - 1); (r.success ? okc : bad)[i]++; }
+        const vmax = Math.max(1, ...okc.map((v, i) => v + bad[i])), slot = (w - L - R) / nb;
+        let g = '';
+        for (let i = 0; i <= 2; i++) { const v = Math.round(vmax * i / 2), y = T + (1 - v / vmax) * (hgt - T - B); g += `<line x1="${L}" x2="${w - R}" y1="${y}" y2="${y}" stroke="#262626"/><text x="${L - 6}" y="${y + 3}" text-anchor="end">${v}</text>`; }
+        let bars = '';
+        for (let i = 0; i < nb; i++) {
+          const x = L + i * slot + 1.5, bwid = slot - 3, hOk = okc[i] / vmax * (hgt - T - B), hBad = bad[i] / vmax * (hgt - T - B), yb = hgt - B;
+          if (okc[i]) bars += `<rect x="${x}" y="${yb - hOk}" width="${bwid}" height="${hOk}" rx="2" fill="#4da3ff"><title>${okc[i]} ok · ${esc(when(t0 + i * bw))}</title></rect>`;
+          if (bad[i]) bars += `<rect x="${x}" y="${yb - hOk - hBad}" width="${bwid}" height="${hBad}" rx="2" fill="#ff5252"><title>${bad[i]} failed · ${esc(when(t0 + i * bw))}</title></rect>`;
+        }
+        return `<svg viewBox="0 0 ${w} ${hgt}" role="img" aria-label="calls over time">${g}${bars}<text x="${L}" y="${hgt - 5}">${esc(when(t0))}</text><text x="${w - R}" y="${hgt - 5}" text-anchor="end">now</text></svg>`;
+      }
+      function histChart(vals, color) {
+        const w = 540, hgt = 130, L = 30, R = 10, T = 8, B = 20, bins = Array(10).fill(0);
+        vals = vals.filter(isNum); if (!vals.length) return '<div class="empty">no data</div>';
+        for (const v of vals) bins[clamp(Math.floor(v / 10), 0, 9)]++;
+        const vmax = Math.max(...bins) || 1, slot = (w - L - R) / 10; let s = '';
+        bins.forEach((c, i) => { const hh = c / vmax * (hgt - T - B); s += `<rect x="${L + i * slot + 3}" y="${hgt - B - hh}" width="${slot - 6}" height="${hh}" rx="3" fill="${color}" fill-opacity=".8"><title>${i * 10}–${i * 10 + 10}%: ${c}</title></rect><text x="${L + i * slot + slot / 2}" y="${hgt - 5}" text-anchor="middle">${i * 10}</text>`; });
+        return `<svg viewBox="0 0 ${w} ${hgt}" role="img" aria-label="context utilisation">${s}</svg>`;
+      }
+      function barList(items, fmt) {
+        if (!items.length) return h('div', { class: 'empty' }, 'no data');
+        const mx = Math.max(...items.map(i => i.v)) || 1;
+        return h('div', { class: 'bars' }, items.map(i => h('div', { class: 'b' }, h('span', { class: 'n', title: i.l }, i.l), h('span', { class: 't' }, h('i', { style: `width:${Math.max(2, i.v / mx * 100)}%;background:${i.c || '#fff'}` })), h('span', { class: 'v' }, fmt(i.v)))));
+      }
+      const chartBox = (title, sub, svg) => h('div', { class: 'card gl chart' }, h('h2', {}, title, h('small', {}, sub)), h('div', { html: svg }));
+      const kpi = (v, unit, k, color) => h('div', { class: 'card kpi gl' }, h('div', { class: 'v' }, v, unit ? h('small', {}, unit) : null), h('div', { class: 'k' }, h('i', { style: 'background:' + color }), k));
+
+      // ───────────────────────── data loading ─────────────────────────
+      async function loadMetrics() {
+        const q = new URLSearchParams({ hours: S.range, limit: 3000 });
+        if (S.fModel) q.set('model', S.fModel); if (S.fPurpose) q.set('purpose', S.fPurpose);
+        try {
+          const [c, g] = await Promise.all([api('/calls?' + q), api('/guardrails?hours=' + S.range)]);
+          S.calls = c.rows; S.truncated = c.truncated; S.guards = g.rows;
+        } catch (e) { toast('Metrics: ' + e.message); }
+      }
+      async function loadInfo() { try { S.info = await api('/info'); } catch { S.info = null; } drawStatus(); }
+      async function loadModels() { try { S.models = (await api('/models')).models; } catch (e) { S.models = []; toast('Models: ' + e.message); } if (!S.model && S.models[0]) S.model = S.models[0].name; S.cmp.cands.forEach((c, i) => { if (!c.model && S.models.length) c.model = (S.models[i] || S.models[0]).name; }); }
+      async function loadPs() { try { S.ps = await api('/ps'); } catch { S.ps = null; } }
+      async function loadPresets() { try { S.presets = (await api('/presets')).presets; } catch { S.presets = []; } }
+
+      function drawStatus() {
+        const i = S.info, ap = i && S.presets.find(p => p._id === i.activePresetId);
+        $('#status').replaceChildren(
+          h('span', { class: 'chip', title: i && i.ollama }, h('i', { class: 'dot ' + (i && i.ollamaUp ? 'ok' : 'bad') }), i && i.ollamaUp ? 'Ollama ' + (i.ollamaVersion || '') : 'Ollama offline'),
+          h('span', { class: 'chip click', title: 'Preset used by the GymCare chat', onclick: () => show('presets') }, h('i', { class: 'dot ' + (ap ? 'live' : '') }), ap ? 'Chat preset: ' + ap.name : 'No chat preset'),
+          h('span', { class: 'chip', title: 'App DB / metrics DB' }, i ? i.appDb + ' · ' + i.metricsDb : '…'),
+          h('span', { class: 'chip click', title: 'Auto-refresh every 15 s', onclick: () => { S.live = !S.live; drawStatus(); } }, h('i', { class: 'dot ' + (S.live ? 'live' : '') }), S.live ? 'live' : 'paused'));
+      }
+
+      // ───────────────────────── OVERVIEW ─────────────────────────
+      function toolbarMetrics(refresh) {
+        const mSel = h('select', { class: 'field' }, h('option', { value: '' }, 'All models'), [...new Set([...S.models.map(m => m.name), ...S.calls.map(c => c.model)])].sort().map(m => h('option', { value: m }, m)));
+        const pSel = h('select', { class: 'field' }, h('option', { value: '' }, 'All purposes'), ['chat', 'score', 'tip', 'studio', 'benchmark', 'title'].map(p => h('option', { value: p }, p)));
+        mSel.value = S.fModel; pSel.value = S.fPurpose;
+        mSel.addEventListener('change', async () => { S.fModel = mSel.value; await loadMetrics(); refresh(); });
+        pSel.addEventListener('change', async () => { S.fPurpose = pSel.value; await loadMetrics(); refresh(); });
+        const ranges = h('div', { class: 'seg' }, [[1, '1h'], [24, '24h'], [168, '7d'], [720, '30d'], [2160, '90d']].map(([v, l]) => h('button', { class: S.range === v ? 'on' : '', onclick: async () => { S.range = v; await loadMetrics(); refresh(); } }, l)));
+        return h('div', { class: 'toolbar' }, ranges, mSel, pSel, h('button', { class: 'btn', onclick: async () => { await Promise.all([loadMetrics(), loadPs(), loadInfo()]); refresh(); toast('Refreshed'); } }, 'Refresh'));
+      }
+      function renderOverview() {
+        const root = $('#v-overview'), rows = S.calls, s = summarize(rows);
+        const byModel = [...groupBy(rows, r => r.model)].map(([m, rs]) => ({ m, s: summarize(rs) })).sort((a, b) => b.s.n - a.s.n);
+        const byPurpose = [...groupBy(rows, r => r.purpose)].map(([p, rs]) => ({ l: p, v: rs.length, c: '#4da3ff' })).sort((a, b) => b.v - a.v);
+        const tbl = byModel.length ? h('div', { class: 'scrollx' }, h('table', { class: 'tbl' },
+          h('thead', {}, h('tr', {}, ['Model', 'Calls', 'OK', 'TTFT p50', 'TTFT p95', 'Tok/s', 'Prompt tok/s', 'Total p50', 'Load'].map((t, i) => h('th', { class: i ? 'r' : '' }, t)))),
+          h('tbody', {}, byModel.map(({ m, s: x }) => h('tr', {}, h('td', {}, m), h('td', { class: 'r' }, x.n), h('td', { class: 'r' + (x.okPct < 90 ? ' bad' : '') }, fmtN(x.okPct, 0) + '%'), h('td', { class: 'r' }, fmtMs(x.ttft50)), h('td', { class: 'r' }, fmtMs(x.ttft95)), h('td', { class: 'r' }, fmtN(x.tps, 1)), h('td', { class: 'r' }, fmtN(x.ptps, 0)), h('td', { class: 'r' }, fmtMs(x.total50)), h('td', { class: 'r' }, fmtMs(x.load))))))) : h('div', { class: 'empty' }, 'No calls yet. Chat in GymCare or run something in the Playground.');
+        const ps = S.ps && S.ps.models || [];
+        const running = h('div', { class: 'card gl' }, h('h2', {}, 'Loaded in memory', h('small', {}, 'Ollama /api/ps')),
+          ps.length ? ps.map(m => { const v = m.size ? (m.size_vram || 0) / m.size * 100 : 0; return h('div', { style: 'margin:10px 0' }, h('div', { class: 'row', style: 'justify-content:space-between;font-size:12px' }, h('span', {}, m.name), h('span', { class: 'row' }, h('span', { style: 'opacity:.5;font-size:11px' }, fmtBytes(m.size) + ' · ' + (v >= 99.5 ? 'GPU' : v < 0.5 ? 'CPU' : fmtN(v, 0) + '% GPU')), h('button', { class: 'btn sm', onclick: async () => { try { await api('/unload', { method: 'POST', body: { model: m.name } }); toast('Unloaded ' + m.name); await loadPs(); renderOverview(); } catch (e) { toast(e.message); } } }, 'Unload'))), h('div', { class: 'meter', style: 'margin-top:6px' }, h('i', { style: `width:${v}%` }))); }) : h('div', { class: 'empty' }, 'Nothing loaded'));
+        const gs = S.guards, gOk = gs.filter(g => g.verdict === 'PASSED').length;
+        const guard = h('div', { class: 'card gl' }, h('h2', {}, 'Guardrails', h('small', {}, gs.length + ' checks')),
+          gs.length ? [h('div', { class: 'row', style: 'gap:22px;margin:4px 0 12px;font-size:12px' }, h('span', {}, h('b', { style: 'font-weight:400;color:var(--green)' }, gOk), ' passed'), h('span', {}, h('b', { style: 'font-weight:400;color:var(--red)' }, gs.length - gOk), ' violations')),
+          barList([{ l: 'Medical safety', v: mean(gs.map(g => g.medicalSafetyScore)) || 0, c: '#a8f070' }, { l: 'Biometric adherence', v: mean(gs.map(g => g.biometricAdherenceScore)) || 0, c: '#64d2ff' }, { l: 'Jailbreak risk', v: mean(gs.map(g => g.jailbreakRisk)) || 0, c: '#ff5252' }], v => fmtN(v, 0) + '/100')]
+            : h('div', { class: 'empty' }, 'No guardrail events recorded'));
+        root.replaceChildren(
+          toolbarMetrics(renderOverview),
+          h('div', { class: 'grid g-kpi' },
+            kpi(fmtN(s.n), s.fail ? `${s.fail} failed` : '', 'model calls', '#4da3ff'),
+            kpi(s.okPct == null ? '—' : fmtN(s.okPct, 1), '%', 'success rate', '#a8f070'),
+            kpi(fmtMs(s.ttft50), '', 'time to first token · p50', '#ffd84a'),
+            kpi(fmtMs(s.ttft95), '', 'time to first token · p95', '#ffd84a'),
+            kpi(fmtN(s.tps, 1), 'tok/s', 'generation speed', '#a8f070'),
+            kpi(fmtN(s.ptps, 0), 'tok/s', 'prompt processing', '#64d2ff'),
+            kpi(fmtMs(s.load), '', 'avg cold-load time', '#ffb86b'),
