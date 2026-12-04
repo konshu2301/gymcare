@@ -4788,3 +4788,801 @@
     .th-item-main {
       display: flex;
       flex-direction: column;
+      gap: 2px;
+      overflow: hidden;
+      flex: 1;
+    }
+
+    .th-item-title {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-size: 12px;
+    }
+
+    .th-item-meta {
+      font-size: 10px;
+      color: #777;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .th-item-del {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 20px;
+      height: 20px;
+      border-radius: 6px;
+      background: transparent;
+      border: none;
+      color: #666;
+      font-size: 14px;
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity .15s, color .15s, background .15s;
+      flex-shrink: 0;
+    }
+
+    .th-item:hover .th-item-del,
+    .th-item:focus-within .th-item-del {
+      opacity: 1;
+    }
+
+    .th-item-del:hover {
+      color: #ff5555;
+      background: rgba(255, 85, 85, 0.12);
+    }
+
+    #attRow {
+      display: none;
+      position: absolute;
+      left: 96px;
+      right: 96px;
+      bottom: 120px;
+      gap: 6px;
+      overflow-x: auto;
+      z-index: 1;
+    }
+
+    #prompt.open.att #attRow {
+      display: flex;
+      bottom: calc(120px + var(--ptext-extra, 0px));
+      transition: bottom .15s cubic-bezier(.2, .9, .3, 1);
+    }
+
+    #prompt.open.att #chatLog {
+      bottom: calc(156px + var(--ptext-extra, 0px));
+    }
+
+    .chip {
+      flex: none;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      height: 26px;
+      padding: 0 8px 0 10px;
+      border-radius: 13px;
+      background: #141414;
+      border: 2px solid #262626;
+      font: 300 11px 'Poppins', sans-serif;
+      color: #e2e2e2;
+    }
+
+    .chip img {
+      width: 18px;
+      height: 18px;
+      border-radius: 5px;
+      object-fit: cover;
+    }
+
+    .chip span {
+      max-width: 130px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .chip button {
+      background: none;
+      border: 0;
+      color: #fff;
+      opacity: .6;
+      cursor: pointer;
+      padding: 0 2px;
+      font: inherit;
+    }
+
+    .chip.err {
+      border-color: #6b3a3a;
+    }
+
+    /* small file-type icon (compose chips and chat bubbles) */
+    .fico {
+      display: inline-flex;
+      width: 16px;
+      height: 16px;
+      flex: none;
+      color: #e2e2e2;
+    }
+
+    .fico svg {
+      width: 100%;
+      height: 100%;
+    }
+
+    .fico[data-t="image"] {
+      color: #8ab4ff;
+    }
+
+    .fico[data-t="audio"] {
+      color: #ffb86b;
+    }
+
+    .fico[data-t="table"] {
+      color: #7fd1a8;
+    }
+
+    .fico[data-t="json"] {
+      color: #f2d16b;
+    }
+
+    .fico[data-t="code"] {
+      color: #b79cff;
+    }
+
+    .fico[data-t="log"] {
+      color: #9fb3c8;
+    }
+
+    /* files of a sent message, above its bubble */
+    .ffiles {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 6px;
+      max-width: 80%;
+      margin-bottom: 6px;
+    }
+
+    .fchip {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      height: 24px;
+      padding: 0 10px 0 7px;
+      border-radius: 12px;
+      background: #141414;
+      border: 2px solid #262626;
+      font: 300 11px 'Poppins', sans-serif;
+      color: #e2e2e2;
+    }
+
+    .fchip span:last-child {
+      max-width: 170px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* minimized chat box: the attached files stay visible just above it */
+    #prompt:not(.open).att #attRow {
+      display: flex;
+      left: 8px;
+      right: 8px;
+      bottom: calc(100% + 16px);
+      z-index: 3;
+    }
+
+    /* drop target (minimized and expanded) */
+    #dropHint {
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      z-index: 30;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      box-sizing: border-box;
+      border: 2px dashed #8a8a8a;
+      background: rgba(8, 8, 8, .66);
+      -webkit-backdrop-filter: blur(6px);
+      backdrop-filter: blur(6px);
+      color: #fff;
+      font: 300 14px 'Poppins', sans-serif;
+      pointer-events: none;
+      opacity: 0;
+      visibility: hidden;
+      filter: blur(10px);
+      transform: scale(.97);
+      transition: opacity .25s var(--ease), filter .25s var(--ease), transform .25s var(--ease), visibility 0s .25s;
+    }
+
+    #dropHint .fico {
+      width: 22px;
+      height: 22px;
+    }
+
+    #prompt.drop #dropHint {
+      opacity: 1;
+      visibility: visible;
+      filter: none;
+      transform: none;
+      transition: opacity .35s var(--ease), filter .35s var(--ease), transform .35s var(--ease), visibility 0s;
+    }
+
+    .chip.rec {
+      border-color: #8a4a4a;
+    }
+
+    .db-spinner {
+      width: 20px;
+      height: 20px;
+      display: inline-block;
+      vertical-align: middle;
+      transform-origin: center;
+      animation: spinDumbbell 1.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+      filter: drop-shadow(0 0 3px rgba(255, 255, 255, 0.45));
+      flex-shrink: 0;
+    }
+
+    .db-spinner.done {
+      animation: none;
+      opacity: 0.65;
+      filter: none;
+    }
+
+    /* Loading Stage Spinners: Waking, Stirring, Musing */
+    .stage-spinner {
+      width: 20px;
+      height: 20px;
+      display: inline-block;
+      vertical-align: baseline;
+      margin-bottom: -1px;
+      flex-shrink: 0;
+      color: #ffffff;
+      opacity: 0;
+      filter: blur(8px);
+      transform: scale(0.85);
+      transition: opacity 0.4s cubic-bezier(0.16, 1, 0.3, 1),
+        filter 0.4s cubic-bezier(0.16, 1, 0.3, 1),
+        transform 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .ai-stage-item.active .stage-spinner {
+      opacity: 1;
+      filter: blur(0px);
+      transform: scale(1);
+    }
+
+    .ai-stage-item.leave .stage-spinner {
+      opacity: 0;
+      filter: blur(8px);
+      transform: scale(0.85) translateY(-4px);
+    }
+
+    /* Letter-by-letter progressive blur reveal from left to right */
+    .reveal-text {
+      display: inline-flex;
+      white-space: pre;
+      line-height: 1;
+    }
+
+    .reveal-char {
+      display: inline-block;
+      opacity: 0;
+      filter: blur(8px);
+      transform: translateY(4px) scale(0.92);
+      transition: opacity 0.38s cubic-bezier(0.16, 1, 0.3, 1),
+        filter 0.38s cubic-bezier(0.16, 1, 0.3, 1),
+        transform 0.38s cubic-bezier(0.16, 1, 0.3, 1);
+      transition-delay: calc(var(--i, 0) * 45ms);
+    }
+
+    .ai-stage-item.active .reveal-char {
+      opacity: 1;
+      filter: blur(0px);
+      transform: translateY(0) scale(1);
+    }
+
+    .ai-stage-item.leave .reveal-char {
+      opacity: 0;
+      filter: blur(8px);
+      transform: translateY(-4px) scale(0.95);
+      transition: opacity 0.25s ease, filter 0.25s ease, transform 0.25s ease;
+      transition-delay: calc(var(--i, 0) * 15ms);
+    }
+
+    .icon-waking .wake-sun {
+      transform-origin: 12px 20px;
+      animation: wakeSunRise 2s ease-in-out infinite;
+    }
+
+    .icon-waking .wake-ray {
+      transform-origin: 12px 20px;
+      animation: wakeRayShine 1.5s ease-in-out infinite alternate;
+    }
+
+    .icon-waking .ray-l1,
+    .icon-waking .ray-r1 {
+      animation-delay: 0.25s;
+    }
+
+    .icon-waking .ray-l2,
+    .icon-waking .ray-r2 {
+      animation-delay: 0.5s;
+    }
+
+    .icon-stirring .stir-tool {
+      transform-origin: 15px 12px;
+      animation: stirMotion 1.8s ease-in-out infinite;
+    }
+
+    .icon-stirring .noodle-steam {
+      animation: steamDrift 1.4s ease-in-out infinite;
+    }
+
+    .icon-stirring .steam-2 {
+      animation-delay: 0.35s;
+    }
+
+    .icon-stirring .steam-3 {
+      animation-delay: 0.7s;
+    }
+
+    .icon-musing {
+      transform-origin: center;
+      animation: brainThink 2s ease-in-out infinite;
+    }
+
+    .icon-musing.done {
+      animation: none;
+      opacity: 0.65;
+      filter: none;
+    }
+
+    .icon-musing .synapse-dot {
+      animation: synapseBlink 1.2s ease-in-out infinite alternate;
+    }
+
+    .icon-musing .dot2 {
+      animation-delay: 0.4s;
+    }
+
+    .icon-musing .dot3 {
+      animation-delay: 0.8s;
+    }
+
+    .ai-thinking {
+      display: inline-flex;
+      align-items: center;
+      position: relative;
+      min-height: 24px;
+      user-select: none;
+      color: #c0c0c0;
+      font-size: 13.5px;
+      padding: 2px 0;
+    }
+
+    .ai-stage-item {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 10px;
+      position: relative;
+    }
+
+    .ai-stage-item.leave {
+      position: absolute;
+      left: 0;
+      top: 2px;
+      pointer-events: none;
+    }
+
+    .think {
+      margin: 0 0 8px;
+      font-size: 12px;
+      opacity: .85;
+    }
+
+    .think summary {
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      list-style: none;
+      user-select: none;
+      color: #d0d0d0;
+      font-size: 12.5px;
+    }
+
+    .think summary .stage-spinner {
+      opacity: 1;
+      filter: none;
+      transform: none;
+      margin-bottom: 0;
+    }
+
+    .think summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .think div {
+      white-space: pre-wrap;
+      margin-top: 6px;
+      opacity: .6;
+      font-size: 11.5px;
+    }
+
+    .sendbtn {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      background: #141414;
+      border: 3px solid #262626;
+      cursor: pointer;
+      outline: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+    }
+
+    .sendbtn:hover,
+    .sendbtn:focus-visible {
+      border-color: #5a5a5a;
+    }
+
+    .pright {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .micbtn.rec {
+      border-color: #c0392b;
+      background: #2a1210;
+      animation: micPulse 1.1s ease-in-out infinite;
+    }
+
+    /* ---------- Apple-style wheel pickers (age, gender, weight, height) ---------- */
+    .sq .wheel {
+      position: absolute;
+      left: 8px;
+      right: 8px;
+      top: 8px;
+      bottom: 8px;
+      border-radius: 26px;
+      overflow-y: scroll;
+      overflow-x: hidden;
+      scroll-snap-type: y mandatory;
+      overscroll-behavior: contain;
+      touch-action: pan-y;
+      cursor: ns-resize;
+      outline: none;
+      -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 16%, #000 84%, transparent 100%);
+      mask-image: linear-gradient(180deg, transparent 0, #000 16%, #000 84%, transparent 100%);
+    }
+
+    .sq .wl {
+      padding: 22px 0;
+    }
+
+    .sq .wi {
+      height: 26px;
+      line-height: 26px;
+      font-size: 20px;
+      font-weight: 300;
+      text-align: center;
+      color: #fff;
+      scroll-snap-align: center;
+      scroll-snap-stop: always;
+      user-select: none;
+      -webkit-user-select: none;
+      white-space: nowrap;
+    }
+
+    .sq .wtxt .wi {
+      font-size: 16px;
+    }
+
+    .sq .wheel.idle .wi {
+      color: #8d8d8d;
+    }
+
+    .sq .wband {
+      position: absolute;
+      left: 10px;
+      right: 10px;
+      top: 30px;
+      height: 26px;
+      border-radius: 13px;
+      background: rgba(255, 255, 255, .1);
+      pointer-events: none;
+    }
+
+    .sq .wheel:focus-visible~.wband {
+      background: rgba(255, 255, 255, .2);
+    }
+
+    /* ---------- Unit switches ---------- */
+    .unit {
+      display: flex;
+      width: 64px;
+      height: 24px;
+      border-radius: 12px;
+      background: #141414;
+      border: 2px solid #262626;
+      padding: 2px;
+      gap: 2px;
+    }
+
+    .unit button {
+      flex: 1;
+      border: 0;
+      border-radius: 9px;
+      background: none;
+      color: #fff;
+      opacity: .5;
+      font: 300 11px 'Poppins', sans-serif;
+      cursor: pointer;
+      outline: none;
+      padding: 0;
+      transition: background .2s, opacity .2s;
+    }
+
+    .unit button:hover {
+      opacity: .85;
+    }
+
+    .unit button.on {
+      background: #3a3a3a;
+      opacity: 1;
+    }
+
+    .unit button:focus-visible {
+      box-shadow: 0 0 0 2px #5a5a5a;
+    }
+  </style>
+</head>
+
+<body>
+
+  <!-- Shared SVG defs: square/wide field patterns reused throughout -->
+  <svg style="display:none" aria-hidden="true">
+    <defs>
+      <g id="SQ233">
+        <rect width="233" height="233" rx="88" fill="#1B1B1B" />
+        <rect x="21" y="22" width="191" height="188" rx="68" fill="#040404" />
+      </g>
+      <g id="WIDE622">
+        <rect width="622" height="264" rx="88" fill="#1B1B1B" />
+        <path
+          d="M20 91C20 52.3401 51.3401 21 90 21H533C571.66 21 603 52.3401 603 91V176C603 214.66 571.66 246 533 246H90C51.3401 246 20 214.66 20 176V91Z"
+          fill="#040404" />
+      </g>
+    </defs>
+  </svg>
+
+  <div id="stage">
+    <!-- Window Controls Overlay (Top Right) -->
+    <div id="winControls">
+      <div class="drag-region"></div>
+      <div class="win-btns">
+        <button id="btnClose" type="button" title="Close" aria-label="Close">
+          <svg viewBox="0 0 6 6"><path d="M1 1l4 4M5 1l-4 4" /></svg>
+        </button>
+        <button id="btnMin" type="button" title="Minimize" aria-label="Minimize">
+          <svg viewBox="0 0 6 6"><path d="M.7 3h4.6" /></svg>
+        </button>
+        <button id="btnMax" type="button" title="Maximize" aria-label="Maximize">
+          <svg viewBox="0 0 6 6"><path class="tri" d="M2.8.8h2.4v2.4zM.8 2.8v2.4h2.4z" /></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Group_11.svg -->
+    <svg id="bezel" viewBox="0 0 2636 1722" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <rect width="2636" height="1722" rx="428" fill="#BFBFBF" />
+      <rect x="34" y="34" width="2568" height="1654" rx="408" fill="#7B7B7B" />
+      <rect x="71" y="68" width="2493" height="1578" rx="380" fill="#313131" />
+      <rect x="112" y="108" width="2410" height="1493" rx="367" fill="#171717" />
+      <rect x="158" y="151" width="2320" height="1408" rx="338" fill="black" />
+    </svg>
+
+
+
+    <div id="ui1">
+
+      <!-- Profile tab (avatar from Group_36.svg) -->
+      <button id="ptab" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="pmenu">
+        <span class="pav" id="ptAv"></span><span class="pn" id="ptName">Guest</span>
+      </button>
+      <div id="pmenu" role="listbox" aria-label="Saved profiles and settings" aria-hidden="true">
+        <div class="pcur">
+          <div class="pcur-info">
+            <span id="pcurLabel">Profile</span>
+            <b id="pcurName">Guest</b>
+          </div>
+          <button id="pSettingsBtn" class="p-gear-btn" type="button" title="Model &amp; Voice Settings"
+            aria-label="Model &amp; Voice Settings">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3" />
+              <path
+                d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            </svg>
+          </button>
+        </div>
+
+        <!-- Profiles List View -->
+        <div id="pViewProfiles">
+          <div class="psep"></div>
+          <button class="pit" id="pnew" type="button" role="option"><span class="pav" id="pnAv"></span><span
+              class="pn">New guest session</span></button>
+          <div class="psep"></div>
+          <div id="plist"></div>
+        </div>
+
+        <!-- Settings Tweakables View -->
+        <div id="pViewSettings" class="p-settings-panel" style="display:none">
+          <div class="psep"></div>
+
+          <!-- 1. Text-to-Speech Voice Switcher -->
+          <div class="p-setting-sec">
+            <div class="p-setting-title">
+              <span>Voice (TTS)</span>
+              <button id="pTestVoiceBtn" class="p-sub-btn" type="button" title="Test selected voice">▶ Test</button>
+            </div>
+            <select id="pSettingVoice" class="p-select" aria-label="TTS Voice">
+              <optgroup label="Popular Voices">
+                <option value="af_sarah" selected>af_sarah (American · Female)</option>
+                <option value="af_heart">af_heart (Warm · Female)</option>
+                <option value="af_bella">af_bella (Energetic · Female)</option>
+                <option value="af_nicole">af_nicole (Calm · Female)</option>
+                <option value="am_adam">am_adam (American · Male)</option>
+                <option value="am_michael">am_michael (Deep · Male)</option>
+                <option value="bf_emma">bf_emma (British · Female)</option>
+                <option value="bm_george">bm_george (British · Male)</option>
+                <option value="hf_alpha">hf_alpha (Hindi · Female)</option>
+                <option value="hm_omega">hm_omega (Hindi · Male)</option>
+              </optgroup>
+              <optgroup id="pAllVoicesGroup" label="All Kokoro Voices (54)">
+              </optgroup>
+            </select>
+          </div>
+
+          <!-- 2. Speech-to-Text Model Switcher -->
+          <div class="p-setting-sec">
+            <div class="p-setting-title">
+              <span>Speech Recognition</span>
+              <span id="pSttModelBadge" class="p-badge">GPU</span>
+            </div>
+            <div class="p-pill-group" id="pSttPills">
+              <button type="button" class="p-pill" data-val="tiny" title="Tiny (39M) · Fastest">tiny</button>
+              <button type="button" class="p-pill" data-val="base" title="Base (74M) · Balanced">base</button>
+              <button type="button" class="p-pill active" data-val="small"
+                title="Small (240M) · Best Accuracy">small</button>
+            </div>
+          </div>
+
+          <!-- 3. Context Length Switcher -->
+          <div class="p-setting-sec">
+            <div class="p-setting-title">
+              <span>Context Length</span>
+              <span id="pCtxVal" class="p-badge">8k</span>
+            </div>
+            <div class="p-pill-group" id="pCtxPills">
+              <button type="button" class="p-pill" data-val="2048" title="2,048 Tokens">2k</button>
+              <button type="button" class="p-pill" data-val="4096" title="4,096 Tokens">4k</button>
+              <button type="button" class="p-pill active" data-val="8192" title="8,192 Tokens">8k</button>
+              <button type="button" class="p-pill" data-val="16384" title="16,384 Tokens">16k</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="title">
+        <div>Bio-metrics</div>
+      </div>
+
+      <div class="label big" style="left:301px; top:249px">age</div>
+      <div class="label big" style="left:429px; top:249px">gender</div>
+      <div class="label small" style="left:626px; top:251px">Conditions &amp; Injuries</div>
+
+      <!-- Group_12.svg square fields -->
+      <div class="sq" style="left:259px; top:279px; --n:0">
+        <svg viewBox="0 0 233 233">
+          <use href="#SQ233" />
+        </svg>
+        <div class="wheel no-scroll" data-for="age" tabindex="0" role="spinbutton" aria-label="Age"></div>
+        <div class="wband"></div><input type="hidden" id="age">
+      </div>
+      <div class="sq" style="left:387px; top:279px; --n:1">
+        <svg viewBox="0 0 233 233">
+          <use href="#SQ233" />
+        </svg>
+        <div class="wheel wtxt no-scroll" data-for="gender" tabindex="0" role="spinbutton" aria-label="Gender"></div>
+        <div class="wband"></div><input type="hidden" id="gender">
+      </div>
+      <div class="sq" style="left:259px; top:406px; --n:2">
+        <svg viewBox="0 0 233 233">
+          <use href="#SQ233" />
+        </svg>
+        <div class="wheel no-scroll" data-for="weight" tabindex="0" role="spinbutton" aria-label="Weight"></div>
+        <div class="wband"></div><input type="hidden" id="weight">
+      </div>
+      <div class="sq" style="left:387px; top:406px; --n:3">
+        <svg viewBox="0 0 233 233">
+          <use href="#SQ233" />
+        </svg>
+        <div class="wheel no-scroll" data-for="height" tabindex="0" role="spinbutton" aria-label="Height"></div>
+        <div class="wband"></div><input type="hidden" id="height">
+      </div>
+
+      <!-- Group_8.svg wide fields -->
+      <div class="wide" style="left:514px; top:279px; --n:0">
+        <svg viewBox="0 0 622 264">
+          <use href="#WIDE622" />
+        </svg>
+        <div class="field no-scroll" id="conditions" contenteditable="true" role="textbox"
+          aria-label="Conditions and injuries">
+        </div>
+      </div>
+      <div class="wide" style="left:514px; top:395px; --n:1">
+        <svg viewBox="0 0 622 264">
+          <use href="#WIDE622" />
+        </svg>
+        <div class="field no-scroll" id="history" contenteditable="true" role="textbox"
+          aria-label="Explicit medical history">
+        </div>
+      </div>
+
+      <div class="label big" style="left:303px; top:525px">weight</div>
+      <div class="label big" style="left:432px; top:525px">height</div>
+      <div class="label small" style="left:628px; top:529px">explicit medical history</div>
+
+      <!-- unit switches -->
+      <div class="unit" data-for="weight" style="left:271px; top:548px" role="group" aria-label="Weight unit"><button
+          type="button" data-u="kg" class="on">kg</button><button type="button" data-u="lb">lb</button></div>
+      <div class="unit" data-for="height" style="left:400px; top:548px" role="group" aria-label="Height unit"><button
+          type="button" data-u="cm" class="on">cm</button><button type="button" data-u="in">ft&#8202;in</button></div>
+
+    </div>
+    <div id="ui2">
+      <svg id="bezel2" viewBox="-77.75 -6.5 2636 1722" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <g id="tl-outline" visibility="hidden" fill="none" stroke-width="5" stroke-linejoin="round">
+          <use id="tl-past" href="#tl-path" stroke="#ff6100" />
+          <use id="tl-today" href="#tl-path" stroke="#ffffff" />
+          <use id="tl-fut" href="#tl-path" stroke="#00563b" />
+        </g>
+
+        <defs>
+          <filter id="tlGlow" x="-20%" y="-20%" width="140%" height="140%">
+            <feGaussianBlur stdDeviation="9" result="b" />
+            <feMerge>
+              <feMergeNode in="b" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
+          <filter id="hz1" filterUnits="userSpaceOnUse" x="0" y="0" width="2636" height="1722">
+            <feGaussianBlur stdDeviation="34" />
+          </filter>
+          <filter id="hz2" filterUnits="userSpaceOnUse" x="0" y="0" width="2636" height="1722">
+            <feGaussianBlur stdDeviation="15" />
+          </filter>
+          <filter id="hz3" filterUnits="userSpaceOnUse" x="0" y="0" width="2636" height="1722">
+            <feGaussianBlur stdDeviation="6" />
+          </filter>
+          <radialGradient id="hzG" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="520">
+            <stop offset="0" stop-color="#fff" stop-opacity="1" />
+            <stop offset=".35" stop-color="#fff" stop-opacity=".75" />
+            <stop offset=".65" stop-color="#fff" stop-opacity=".25" />
+            <stop offset="1" stop-color="#000" stop-opacity="0" />
+          </radialGradient>
+          <mask id="hzMask" maskUnits="userSpaceOnUse" x="0" y="0" width="2636" height="1722">
+            <rect width="2636" height="1722" fill="url(#hzG)" />
+          </mask>
+          <clipPath id="hzClip" clipPathUnits="userSpaceOnUse">
+            <circle id="hzClipC" cx="0" cy="0" r="520" />
