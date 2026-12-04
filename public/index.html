@@ -7183,3 +7183,802 @@
         meals: '<path d="M6 3v7a2 2 0 0 0 2 2v9M10 3v7a2 2 0 0 1-2 2M17 3c-2 1.5-3 4-3 7v3h3v8"/>',
         drop: '<path d="M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z"/>',
         run: '<circle cx="13" cy="4" r="1"/><path d="M4 17l5 1l.75-1.5M15 21v-4l-4-3l1-6M7 12V9l5-1l3 3l3 1"/>'
+      };
+      const mkBadge = (c, ic) => {
+        const g = NSel('g');
+        g.innerHTML = '<circle r="31" fill="' + c + '" fill-opacity=".28"/><circle r="25" fill="' + c + '"/><g transform="scale(1.5) translate(-12 -12)" fill="none" stroke="#0b0b0b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + ic + '</g>';
+        return g;
+      };
+      const recNodes = new Map();
+      function buildRec(r) {
+        const c = COL[r.type], g = NSel('g'), n = { g, arcs: [], badge: null, len: 0 };
+        if (r.dur) {
+          n.len = (r.dur / 2880) * L;
+          const da = n.len + ' ' + (L - n.len);
+          for (const [w, o] of [[26, .28], [14, 1]]) {
+            const a = NSel('use', { href: '#tl-path', fill: 'none', stroke: c, 'stroke-opacity': o, 'stroke-width': w, 'stroke-linecap': 'round', 'stroke-dasharray': da });
+            g.appendChild(a); n.arcs.push(a);
+          }
+          if (r.type === 'activity') { n.badge = mkBadge(c, ICON.run); g.appendChild(n.badge); }
+        } else { n.badge = mkBadge(c, r.type === 'meals' ? ICON.meals : ICON.drop); g.appendChild(n.badge); }
+        return n;
+      }
+      function renderRecords() {
+        const all = window.tlAll || [];
+        if (!all.length && !recNodes.size) return;
+        const seen = new Set();
+        for (const r of all) {
+          const d = r.date || (r.createdAt && ymdOf(new Date(r.createdAt)));
+          if (!d) continue;
+          const delta = 1440 + shiftOf(d) * 1440 + (r.at ?? r.start) - T;
+          if (delta < -1440 || delta > 1440) continue;
+          if (seek && seek.edit === r) continue;          // hidden while it is being edited
+          let n = recNodes.get(r);
+          if (!n) { n = buildRec(r); recNodes.set(r, n); recG.appendChild(n.g); }
+          seen.add(r);
+          const s = mod(delta * K, L);
+          if (n.arcs.length) {
+            const off = -s;
+            for (const a of n.arcs) a.setAttribute('stroke-dashoffset', off);
+            if (n.badge) { const p = samp(s + n.len / 2); n.bx = p.x; n.by = p.y; n.badge.setAttribute('transform', 'translate(' + p.x + ' ' + p.y + ')'); }
+          } else if (n.badge) { const p = samp(s); n.bx = p.x; n.by = p.y; n.badge.setAttribute('transform', 'translate(' + p.x + ' ' + p.y + ')'); }
+        }
+        for (const [r, n] of recNodes) if (!seen.has(r)) { n.g.remove(); recNodes.delete(r); }
+      }
+
+      function renderTotals(targetYmd) {
+        const d = targetYmd || window.viewDate || clockDate();
+        const recs = (window.tlAll || []).filter(r => (r.date || (r.createdAt && ymdOf(new Date(r.createdAt)))) === d);
+        const sum = (t, f) => recs.filter(r => r.type === t).reduce((a, r) => a + (+r[f] || 0), 0);
+        $('tSleep').textContent = dur(sum('sleep', 'dur'));
+        $('tAct').textContent = dur(sum('activity', 'dur'));
+        $('tMeal').textContent = sum('meals', 'calories') + ' kcal';
+        $('tMealC').textContent = 'meals \u00b7 ' + sum('meals', 'protein') + ' g protein';
+        $('tHyd').textContent = sum('hydration', 'ml') + ' ml';
+      }
+
+      // Seeker
+      const $ = id => document.getElementById(id);
+      const trunc = (t, n = 24) => t.length > n ? t.slice(0, n - 1) + '\u2026' : t;
+
+      function updateInfo(q = seek) {
+        const range = !q.point;
+        $('inRange').style.display = range ? '' : 'none'; $('inPoint').style.display = range ? 'none' : '';
+        $('iRt').textContent = q.type;
+        let v = '', c1 = '', c2 = '';
+        const qa = qAbs(q), curDayLabel = dayText(dayIdxOf(qa));
+        if (range) {
+          $('iL1').textContent = clock(q.start); $('iLc1').textContent = 'start \u00b7 ' + curDayLabel;
+          $('iL2').textContent = clock(q.start + q.dur); $('iLc2').textContent = 'end \u00b7 ' + curDayLabel;
+          v = dur(q.dur); c1 = q.type === 'activity' ? (trunc(q.text) || 'no description') : clock(q.start) + ' \u2192 ' + clock(q.start + q.dur);
+        } else {
+          $('iP1').textContent = clock(q.start); $('iPc').textContent = curDayLabel;
+          if (q.type === 'meals') { v = q.kcal + ' kcal'; c1 = trunc(q.content) || 'no description'; c2 = q.prot + ' g protein'; }
+          else { v = q.ml + ' ml'; c1 = (q.ml / 1000).toFixed(2) + ' L'; }
+        }
+        $('iRv').textContent = v; $('iRv').style.fontSize = v.length > 6 ? '128px' : '150px';
+        $('iRc1').textContent = c1; $('iRc2').textContent = c2;
+      }
+
+      // absolute time (0..4319 over yesterday/today/tomorrow) of a bar's start; falls back to the shown day
+      const qAbs = q => q.abs ?? (Math.floor(T / 1440) * 1440 + q.start);
+      const sOfAbs = a => mod(s_ref + (a - T) * K, L);
+      function drawSeek(q = seek) {
+        const s = sOfAbs(qAbs(q));
+        const s0 = gpl(s);
+        if (q.point) skEnd.setAttribute('transform', `translate(${s0.x} ${s0.y})`);
+        else {
+          const len = (q.dur / 2880) * L;
+          prev.style.strokeDasharray = len + ' ' + (L - len);
+          prev.style.strokeDashoffset = -s;
+          const e0 = gpl(((s + len) % L + L) % L);
+          skStart.setAttribute('cx', s0.x); skStart.setAttribute('cy', s0.y);
+          skEnd.setAttribute('transform', `translate(${e0.x} ${e0.y})`);
+        }
+        updateInfo(q);
+      }
+
+      // Drag the handles: start / end of a sleep or activity bar, or the drop point of a meal / water entry.
+      // The pointer is matched to the nearest point of the path close to the handle, so the figure-8 crossing never makes it jump.
+      let hDrag = null;
+      const clampN = (v, a, b) => Math.max(a, Math.min(b, v));
+      const snap5 = v => Math.round(v / 5) * 5;
+      function minutesMoved(e, sCur) {
+        const q = toSvg(e), W = Math.round(SAMPLE_PTS * 0.2), ci = Math.round(sCur / L * SAMPLE_PTS);
+        let best = ci, bd = Infinity;
+        for (let k = -W; k <= W; k++) {
+          const i = ((ci + k) % SAMPLE_PTS + SAMPLE_PTS) % SAMPLE_PTS;
+          const dd = (ptsX[i] - q.x) ** 2 + (ptsY[i] - q.y) ** 2;
+          if (dd < bd) { bd = dd; best = i; }
+        }
+        let ds = best / SAMPLE_PTS * L - sCur;
+        if (ds > L / 2) ds -= L; else if (ds < -L / 2) ds += L;
+        return ds * (2880 / L);
+      }
+      const grab = which => e => {
+        if (!seek || viewing) return;
+        e.stopPropagation(); e.preventDefault(); hDrag = which;
+        try { svg.setPointerCapture(e.pointerId); } catch { }
+        skEnd.style.cursor = skStart.style.cursor = 'grabbing';
+      };
+      skStart.addEventListener('pointerdown', grab('start'));
+      skEnd.addEventListener('pointerdown', grab('end'));
+      svg.addEventListener('pointermove', e => {
+        if (!hDrag || !seek) return;
+        const q = seek;
+        if (q.point) {
+          q.abs = Math.min(maxT, snap5(q.abs + minutesMoved(e, sOfAbs(q.abs))));
+        } else if (hDrag === 'end') {
+          const endA = q.abs + q.dur;
+          q.dur = clampN(snap5(endA + minutesMoved(e, sOfAbs(endA))) - q.abs, 5, Math.min(1440, maxT + 1 - q.abs));
+        } else {
+          const endA = q.abs + q.dur;
+          const na = clampN(snap5(q.abs + minutesMoved(e, sOfAbs(q.abs))), endA - 1440, endA - 5);
+          q.abs = na; q.dur = endA - na;
+        }
+        q.start = mod(q.abs, 1440);
+        drawSeek();
+      });
+      const releaseHandle = () => { hDrag = null; skEnd.style.cursor = 'grab'; skStart.style.cursor = 'grab'; };
+      svg.addEventListener('pointerup', releaseHandle);
+      svg.addEventListener('pointercancel', releaseHandle);
+
+      // Record viewing / editing
+      function showRecord(r) {
+        const q = r.type === 'meals' ? { type: 'meals', point: true, start: r.at, content: r.content, kcal: r.calories, prot: r.protein }
+          : r.type === 'hydration' ? { type: 'hydration', point: true, start: r.at, ml: r.ml }
+            : { type: r.type, point: false, start: r.start, dur: r.dur, text: r.text };
+        q.abs = 1440 + shiftOf(r.date || anchorYmd) * 1440 + q.start;
+        viewing = r; viewQ = q;
+        seekG.style.setProperty('--c', COL[r.type]); seekG.style.display = '';
+        prev.style.display = skStart.style.display = q.point ? 'none' : '';
+        skEnd.style.pointerEvents = 'none';
+        $('seekbar').innerHTML = '<button class="pillbtn" id="viewEdit">Edit</button><button class="pillbtn" id="viewClose">Close</button><button class="pillbtn" id="viewDel">Delete</button>';
+        $('viewClose').onclick = endView;
+        $('viewEdit').onclick = () => startEdit(r);
+        $('viewDel').onclick = () => { deleteRec(r); endView(); };
+        ui2.classList.add('seeking'); setHalo(0); drawSeek(q);
+      }
+      function deleteRec(r) {
+        const j = (window.tlAll || []).indexOf(r); if (j > -1) tlAll.splice(j, 1);
+        window.tlHook && tlHook('del', r); renderRotatingTimeline(); renderTotals(window.viewDate);
+      }
+      function endView() {
+        if (!viewing) return; viewing = null; viewQ = null; seekG.style.display = 'none'; skEnd.style.pointerEvents = '';
+        ui2.classList.remove('seeking'); $('seekbar').innerHTML = '';
+      }
+
+      const BAR = {
+        sleep: '',
+        activity: '<input class="sbin" id="f-a" placeholder="what did you do?" maxlength="60" style="width:260px" autocomplete="off">',
+        meals: '<input class="sbin" id="f-c" placeholder="what did you eat?" maxlength="60" style="width:210px" autocomplete="off"><input class="sbin" id="f-k" type="number" min="0" placeholder="kcal" style="width:84px"><input class="sbin" id="f-p" type="number" min="0" placeholder="protein g" style="width:104px">',
+        hydration: '<input id="hy" type="range" min="0" max="3000" step="50" value="0" style="width:320px" aria-label="Water in ml">'
+      };
+      function syncBar() {
+        const q = seek, g = id => { const e = $(id); return e ? e.value : ''; };
+        if (q.type === 'activity') q.text = g('f-a');
+        if (q.type === 'meals') { q.content = g('f-c'); q.kcal = Math.max(0, +g('f-k') || 0); q.prot = Math.max(0, +g('f-p') || 0); }
+        if (q.type === 'hydration') { q.ml = Math.min(3000, +g('hy') || 0); $('hy').style.setProperty('--p', q.ml / 30 + '%'); }
+        updateInfo();
+      }
+      function buildBar(type) {
+        const bar = $('seekbar');
+        bar.innerHTML = BAR[type] + '<button class="pillbtn" id="seekSave">Save</button><button class="pillbtn" id="seekCancel">Cancel</button>';
+        bar.querySelectorAll('input').forEach(inp => {
+          inp.addEventListener('input', syncBar);
+          inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); saveSeek(); } });
+        });
+        $('seekSave').onclick = saveSeek; $('seekCancel').onclick = endSeek;
+        const f = bar.querySelector('input'); if (f) setTimeout(() => f.focus({ preventScroll: true }), 60);
+      }
+      function startSeek(type) {
+        endView();
+        const point = type === 'meals' || type === 'hydration';
+        const startMin = mod(touchMin, 1440);
+        seek = { type, point, abs: Math.min(maxT, touchMin), start: startMin, dur: 60, text: '', content: '', kcal: 0, prot: 0, ml: 0 };
+        seekG.style.setProperty('--c', COL[type]); seekG.style.display = '';
+        prev.style.display = skStart.style.display = point ? 'none' : '';
+        buildBar(type); ui2.classList.add('seeking'); setHalo(0); drawSeek();
+      }
+      // Edit a recorded entry: same handles / fields as logging, pre-filled; saving updates it in place
+      function startEdit(r) {
+        endView(); closeRec();
+        const point = r.type === 'meals' || r.type === 'hydration', st = r.at ?? r.start;
+        seek = { type: r.type, point, abs: Math.min(maxT, 1440 + shiftOf(r.date || anchorYmd) * 1440 + st), start: st, dur: r.dur || 60, text: r.text || '', content: r.content || '', kcal: +r.calories || 0, prot: +r.protein || 0, ml: Math.min(3000, +r.ml || 0), edit: r };
+        seekG.style.setProperty('--c', COL[r.type]); seekG.style.display = '';
+        prev.style.display = skStart.style.display = point ? 'none' : '';
+        buildBar(r.type);
+        const set = (id, v) => { const e = $(id); if (e) e.value = v; };
+        set('f-a', seek.text); set('f-c', seek.content); set('f-k', seek.kcal || ''); set('f-p', seek.prot || ''); set('hy', seek.ml);
+        if ($('hy')) $('hy').style.setProperty('--p', seek.ml / 30 + '%');
+        ui2.classList.add('seeking'); setHalo(0); renderRecords(); drawSeek();
+      }
+      function endSeek() { seek = null; seekG.style.display = 'none'; ui2.classList.remove('seeking'); $('seekbar').innerHTML = ''; }
+      window.cancelSeek = () => { if (viewing) { endView(); return true; } if (!seek) return false; endSeek(); return true; };
+
+      function saveSeek() {
+        if (!seek) return; const q = seek;
+        const qa = q.abs ?? touchMin, recDate = ymdAt(dayIdxOf(qa));
+        if (q.edit) {
+          const r = q.edit; r.date = recDate;
+          if (r.type === 'meals') { r.at = q.start; r.content = q.content; r.calories = q.kcal; r.protein = q.prot; }
+          else if (r.type === 'hydration') { r.at = q.start; r.ml = Math.min(3000, q.ml); }
+          else { r.start = q.start; r.dur = q.dur; r.text = q.text; }
+          const n0 = recNodes.get(r); if (n0) { n0.g.remove(); recNodes.delete(r); }       // rebuild: length / icon may have changed
+          window.tlHook && tlHook('upd', r);
+          endSeek(); renderRotatingTimeline(); renderTotals(window.viewDate); return;
+        }
+        const rec = q.type === 'meals' ? { type: 'meals', at: q.start, content: q.content, calories: q.kcal, protein: q.prot }
+          : q.type === 'hydration' ? { type: 'hydration', at: q.start, ml: Math.min(3000, q.ml) }
+            : { type: q.type, start: q.start, dur: q.dur, text: q.text };
+        rec.id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+        rec.date = recDate;
+        (window.tlAll || (window.tlAll = [])).push(rec);
+        window.tlHook && tlHook('add', rec);
+        renderRotatingTimeline(); renderTotals(window.viewDate); endSeek(); showRecord(rec);
+      }
+
+      // Recorded item card (centre of the window, heavy blur): Edit / Delete / Close
+      const recOpts = document.getElementById('recOpts');
+      const modalSync = () => stage.classList.toggle('tl-modal', opts.classList.contains('open') || recOpts.classList.contains('open'));
+      function closeRec() { recOpts.classList.remove('open'); recOpts.setAttribute('aria-hidden', 'true'); modalSync(); }
+      function openRecMenu(r) {
+        const st = r.at ?? r.start, k = shiftOf(r.date || anchorYmd);
+        recOpts.style.setProperty('--c', COL[r.type]);
+        $('roHour').textContent = r.type + ' \u00b7 ' + clock(st) + ' \u00b7 ' + dayText(k);
+        let v = '', sub = '';
+        if (r.type === 'meals') { v = (+r.calories || 0) + ' kcal'; sub = (r.content ? r.content + ' \u00b7 ' : '') + (+r.protein || 0) + ' g protein'; }
+        else if (r.type === 'hydration') { v = (+r.ml || 0) + ' ml'; sub = ((+r.ml || 0) / 1000).toFixed(2) + ' L'; }
+        else { v = dur(r.dur); sub = clock(st) + ' \u2192 ' + clock(st + r.dur) + (r.text ? ' \u00b7 ' + r.text : ''); }
+        $('roVal').textContent = v; $('roSub').textContent = sub;
+        $('roEdit').onclick = () => startEdit(r);
+        $('roDel').onclick = () => { closeRec(); deleteRec(r); };
+        $('roClose').onclick = closeRec;
+        setHalo(0);
+        recOpts.classList.add('open'); recOpts.setAttribute('aria-hidden', 'false'); modalSync();
+        setTimeout(() => $('roEdit').focus({ preventScroll: true }), 60);
+      }
+      recOpts.addEventListener('click', e => { if (e.target === recOpts || e.target.id === 'roRow') closeRec(); });
+      // which recorded item (if any) was clicked: badges by distance, bars by time
+      function recAt(q, tc) {
+        let best = null, bd = 38;
+        for (const [r, n] of recNodes) if (n.badge && n.bx !== undefined) { const d = Math.hypot(n.bx - q.x, n.by - q.y); if (d < bd) { bd = d; best = r; } }
+        if (best) return best;
+        for (const [r, n] of recNodes) if (r.dur) { const a = 1440 + shiftOf(r.date || anchorYmd) * 1440 + r.start; if (tc >= a - 4 && tc <= a + r.dur + 4) return r; }
+        return null;
+      }
+
+      // Options menu: pick what to log
+      function openMenu(clickedT = T) {
+        touchMin = Math.round(clickedT);
+        $('optHour').textContent = dayText(dayIdxOf(touchMin)) + ' \u00b7 ' + clock(mod(touchMin, 1440));
+        setHalo(0);
+        opts.classList.add('open'); opts.setAttribute('aria-hidden', 'false'); modalSync();
+        setTimeout(() => { const b = opts.querySelector('.opt'); if (b) b.focus({ preventScroll: true }); }, 60);
+      }
+      function closeMenu() { opts.classList.remove('open'); opts.setAttribute('aria-hidden', 'true'); modalSync(); }
+      window.closeTimelineMenu = () => { closeMenu(); closeRec(); };
+      opts.addEventListener('click', e => { if (e.target === opts || e.target.id === 'optRow') closeMenu(); });
+      opts.querySelectorAll('.opt').forEach(b => b.addEventListener('click', () => { closeMenu(); startSeek(b.dataset.opt); }));
+
+      // ---------- Eased scrolling engine: wheel/keys move a target, one rAF loop eases toward it (frame-rate independent) ----------
+      let rafId = 0, lastTs = 0;
+      function frame(ts) {
+        rafId = 0;
+        const dt = Math.min(64, ts - lastTs || 16); lastTs = ts;
+        const d = Tt - T;
+        if (Math.abs(d) < 0.04) T = Tt; else T += d * (1 - Math.exp(-dt / 65));
+        renderRotatingTimeline();
+        if (T !== Tt) rafId = requestAnimationFrame(frame); else haloSettle();
+      }
+      function kick() { if (!rafId) { lastTs = performance.now(); rafId = requestAnimationFrame(frame); } }
+      function stepScroll(deltaMinutes) { haloMove(); Tt = Math.min(maxT, Tt + deltaMinutes); kick(); }
+      function jumpTo(t) { Tt = T = Math.min(maxT, t); renderRotatingTimeline(); }
+      window.stepTimeline = stepScroll;
+      window.animateTimelineTo = stepScroll;
+
+      // Absolute wheel scrolling: direct 1:1, crisp and immediate
+      svg.addEventListener('wheel', e => {
+        if (!stage.classList.contains('view2')) return;
+        if (opts.classList.contains('open') || recOpts.classList.contains('open')) return;
+        e.preventDefault();
+        const rawDelta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+        const mult = e.deltaMode === 1 ? 28 : (e.deltaMode === 2 ? 400 : 1);
+        const delta = rawDelta * mult;
+        const step = Math.sign(delta) * Math.max(2, Math.round(Math.abs(delta) * 0.22));
+        stepScroll(step);
+      }, { passive: false });
+
+      // Earth-horizon glow: glowing celestial limb follows pointer along the stationary infinity curve
+      let haloKey = '';
+      function trackDot(e) {
+        if (!star || !hzG) return;
+        lastPtr = { clientX: e.clientX, clientY: e.clientY };
+        if (opts.classList.contains('open') || recOpts.classList.contains('open') || seek || viewing) {
+          setHalo(0);
+          return;
+        }
+        const q = toSvg(e);
+        let bd = Infinity, bi = 0;
+        for (let i = 0; i < SAMPLE_PTS; i += 3) {
+          const dd = (ptsX[i] - q.x) ** 2 + (ptsY[i] - q.y) ** 2;
+          if (dd < bd) { bd = dd; bi = i; }
+        }
+        // horizon glow takes the (blended) colour of the line under the pointer
+        {
+          let ds = bi / SAMPLE_PTS * L; if (ds > L / 2) ds -= L;
+          const c = cAt(T + ds / K), key = c.map(Math.round).join(',');
+          if (key !== haloKey) { haloKey = key; haloUses.forEach((u, n) => u.setAttribute('stroke', rgbS(lerpC(c, [255, 255, 255], haloF[n])))); }
+        }
+        // 1 on the line, 0 about 120 units away
+        const g = Math.max(0, 1 - Math.sqrt(bd) / 120);
+        hzClipC.setAttribute('cx', q.x); hzClipC.setAttribute('cy', q.y);
+        hzG.setAttribute('cx', q.x);
+        hzG.setAttribute('cy', q.y);
+        hzG.setAttribute('fx', q.x);
+        hzG.setAttribute('fy', q.y);
+        setHalo((g * g * (3 - 2 * g)).toFixed(3));
+      }
+      svg.addEventListener('pointermove', e => {
+        trackDot(e);
+      });
+      svg.addEventListener('pointerleave', () => {
+        if (star) setHalo(0);
+      });
+
+      // Drag to scrub rotating time along the infinity path (direct 1:1 absolute scrubbing)
+      let dragging = false, moved = false, downXY = null, downT = 0;
+      document.getElementById('tl-hit').addEventListener('pointerdown', e => {
+        Tt = T; dragging = true; moved = false; downXY = { x: e.clientX, y: e.clientY }; downT = T;
+        svg.setPointerCapture(e.pointerId);
+      });
+      svg.addEventListener('pointermove', e => {
+        trackDot(e);
+        if (!dragging) return;
+        if (!moved && Math.hypot(e.clientX - downXY.x, e.clientY - downXY.y) > 6) moved = true;
+        const dx = e.clientX - downXY.x, dy = e.clientY - downXY.y;
+        const deltaMin = Math.round((dx - dy) * 1.5);
+        haloMove();
+        T = Tt = Math.min(maxT, downT - deltaMin);
+        renderRotatingTimeline();
+      });
+      const endPointer = e => {
+        if (!dragging) return;
+        const click = !moved;
+        dragging = false;
+        haloSettle();
+        if (click && !seek) {
+          const q = toSvg(e);
+          let bestIdx = 0, bd = Infinity;
+          for (let i = 0; i < SAMPLE_PTS; i += 2) {
+            const dd = (ptsX[i] - q.x) ** 2 + (ptsY[i] - q.y) ** 2;
+            if (dd < bd) { bd = dd; bestIdx = i; }
+          }
+          const s_click = (bestIdx / SAMPLE_PTS) * L;
+          let delta_s = ((s_click - s_ref) % L + L) % L;
+          if (delta_s > L / 2) delta_s -= L;
+          const clickedT = Math.min(maxT, Math.round(T + delta_s * (2880 / L)));
+          const hit = recAt(q, clickedT);
+          if (hit) openRecMenu(hit); else openMenu(clickedT);
+        }
+      };
+      svg.addEventListener('pointerup', endPointer);
+      svg.addEventListener('pointercancel', endPointer);
+
+      // Keyboard navigation
+      addEventListener('keydown', e => {
+        if (!stage.classList.contains('view2')) return;
+        if (recOpts.classList.contains('open')) {
+          if (e.key === 'Escape') closeRec();
+          return;
+        }
+        if (opts.classList.contains('open')) {
+          if (e.key === 'Escape') closeMenu();
+          return;
+        }
+        if (seek) {
+          if (e.key === 'Escape') endSeek();
+          else if (!/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) {
+            if (e.key === 'ArrowRight' || e.key === 'ArrowUp') { e.preventDefault(); stepScroll(60); }
+            else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') { e.preventDefault(); stepScroll(-60); }
+          }
+          return;
+        }
+        if (e.key === 'ArrowRight' || e.key === 'ArrowUp') { e.preventDefault(); stepScroll(60); }
+        else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') { e.preventDefault(); stepScroll(-60); }
+        else if (e.key === 'PageUp') { e.preventDefault(); stepScroll(-1440); }
+        else if (e.key === 'PageDown') { e.preventDefault(); stepScroll(1440); }
+        else if (e.key === 'Home') { e.preventDefault(); const n0 = new Date(); jumpTo(1440 + shiftOf(typeof window.clockDate === 'function' ? window.clockDate() : anchorYmd) * 1440 + n0.getHours() * 60 + n0.getMinutes()); }
+        else if (e.key === 'End') { e.preventDefault(); jumpTo(maxT); }
+        else if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); openMenu(T); }
+      });
+
+      // Day step for the nav buttons: past is unbounded, forward grows on demand
+      function stepTimelineDay(direction) {
+        if (direction > 0 && Tt + 1440 > maxT) maxT += 1440;
+        stepScroll(direction * 1440);
+      }
+      window.stepTimelineDay = stepTimelineDay;
+
+      // Reset button: visible whenever the day in view is not real today; click glides back to now
+      function realTodayIdx() { return shiftOf(typeof window.clockDate === 'function' ? window.clockDate() : getSystemClockDate()); }
+      function updTodayBtn(dayIdx) {
+        const b = document.getElementById('tlToday'); if (!b) return;
+        const show = dayIdx !== realTodayIdx();
+        b.classList.toggle('show', show); b.tabIndex = show ? 0 : -1;
+      }
+      const todayBtn = document.getElementById('tlToday');
+      if (todayBtn) todayBtn.onclick = e => {
+        e.stopPropagation();
+        const n = typeof window.clockNow === 'function' ? new Date(window.clockNow().iso) : new Date();
+        Tt = Math.min(maxT, 1440 + realTodayIdx() * 1440 + n.getHours() * 60 + n.getMinutes()); kick();
+      };
+
+      // Hook up #tlDate navigation buttons
+      const prevBtn = document.getElementById('tlPrevDay');
+      if (prevBtn) prevBtn.onclick = e => { e.stopPropagation(); stepTimelineDay(-1); };
+      const nextBtn = document.getElementById('tlNextDay');
+      if (nextBtn) nextBtn.onclick = e => { e.stopPropagation(); stepTimelineDay(1); };
+      const dtText = document.getElementById('tlDateText');
+      if (dtText) {
+        dtText.onclick = e => { e.stopPropagation(); if (typeof window.openCalendar === 'function') window.openCalendar(); };
+        dtText.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (typeof window.openCalendar === 'function') window.openCalendar(); } };
+      }
+
+      // Initial render of rotating timeline
+      renderRotatingTimeline();
+      window.tlRefresh = renderRotatingTimeline;
+      window.renderRotatingTimeline = renderRotatingTimeline;
+
+      // Calendar jump integration: anchor stays on real today, any date (past unbounded) maps to T
+      window.setRotatingTimelineDate = d => {
+        const today = typeof window.clockDate === 'function' ? window.clockDate() : getSystemClockDate();
+        if (today !== anchorYmd) { anchorYmd = today; shiftCache.clear(); }
+        const k = shiftOf(d);
+        maxT = Math.max(4319, (k + 3) * 1440 - 1);
+        window.viewDate = d;
+        lastDayIdx = NaN;
+        jumpTo(1440 + k * 1440 + 720);
+      };
+      window.setViewDate = window.setRotatingTimelineDate;
+
+      // ---------- Infinity reveal: the curve draws itself from the "now" point once around the loop ----------
+      // A moving head + glowing trail trace the path; ticks, badges and saved bars appear behind it through a growing mask.
+      function playReveal() {
+        if (matchMedia('(prefers-reduced-motion: reduce)').matches) { const o0 = document.getElementById('tl-outline'); if (o0) o0.setAttribute('visibility', 'visible'); return; }
+        if (window.__tlRevealing) return;
+        window.__tlRevealing = true;
+        const defs = svg.querySelector('defs');
+        const mk = (tag, at) => { const n = document.createElementNS(NS, tag); for (const k in at) n.setAttribute(k, at[k]); return n; };
+        const mask = mk('mask', { id: 'tlRevealMask', maskUnits: 'userSpaceOnUse', x: 0, y: 0, width: 2636, height: 1722 });
+        const grow = mk('use', { href: '#tl-path', fill: 'none', stroke: '#fff', 'stroke-width': 130, 'stroke-linecap': 'butt', 'stroke-dasharray': '0 ' + L });
+        mask.appendChild(grow); defs.appendChild(mask);
+        // the line itself gets a narrow mask so the arm that crosses it is not uncovered early
+        const maskL = mk('mask', { id: 'tlRevealLine', maskUnits: 'userSpaceOnUse', x: 0, y: 0, width: 2636, height: 1722 });
+        const growL = mk('use', { href: '#tl-path', fill: 'none', stroke: '#fff', 'stroke-width': 14, 'stroke-linecap': 'butt', 'stroke-dasharray': '0 ' + L });
+        maskL.appendChild(growL); defs.appendChild(maskL);
+        const trail = mk('use', { href: '#tl-path', fill: 'none', stroke: '#fff', 'stroke-width': 7, 'stroke-linecap': 'round', filter: 'url(#tlGlow)', 'stroke-dasharray': '0 ' + L, 'pointer-events': 'none' });
+        const head = mk('circle', { r: 16, fill: '#fff', filter: 'url(#tlGlow)', 'pointer-events': 'none' });
+        const rev = mk('g', { id: 'tl-reveal', 'pointer-events': 'none' }); rev.appendChild(trail); rev.appendChild(head);
+        svg.insertBefore(rev, recG);
+        const maskedLine = [...svg.children].filter(c => c.tagName === 'path' || c.id === 'tl-outline');
+        const masked = [...maskedLine, ticksG, recG, dayBadgesG].filter(Boolean);   // the line paths + everything that rides on the curve
+        masked.forEach(g => g.setAttribute('mask', maskedLine.includes(g) ? 'url(#tlRevealLine)' : 'url(#tlRevealMask)'));
+        const outline = document.getElementById('tl-outline'); if (outline) outline.setAttribute('visibility', 'visible');
+        const DUR = 2400, FADE = 500, DELAY = 260, t0 = performance.now() + DELAY;
+        const ease = x => x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+        (function frame(now) {
+          rev.style.visibility = now >= t0 ? '' : 'hidden';
+          const k = Math.min(1, Math.max(0, (now - t0) / DUR)), len = ease(k) * L;
+          grow.setAttribute('stroke-dasharray', len + ' ' + L);
+          growL.setAttribute('stroke-dasharray', len + ' ' + L);
+          trail.setAttribute('stroke-dasharray', len + ' ' + L);
+          const pt = gpl(Math.min(len, L - 0.01));
+          head.setAttribute('cx', pt.x); head.setAttribute('cy', pt.y);
+          if (k >= 1) {
+            masked.forEach(g => g.removeAttribute('mask'));
+            const f0 = performance.now();
+            (function fade(n2) {
+              const f = Math.min(1, (n2 - f0) / FADE);
+              rev.style.opacity = 1 - f;
+              if (f < 1) requestAnimationFrame(fade);
+              else { rev.remove(); mask.remove(); maskL.remove(); window.__tlRevealing = false; }
+            })(f0);
+          } else requestAnimationFrame(frame);
+        })(t0 - 1);
+      }
+      window.playTimelineReveal = playReveal;
+      {
+        let wasV2 = stage.classList.contains('view2');
+        new MutationObserver(() => {
+          const v = stage.classList.contains('view2');
+          if (v && !wasV2) playReveal();
+          else if (!v && wasV2) setTimeout(() => { const o = document.getElementById('tl-outline'); if (o && !stage.classList.contains('view2') && !window.__tlRevealing) o.setAttribute('visibility', 'hidden'); }, 700);
+          wasV2 = v;
+        }).observe(stage, { attributes: true, attributeFilter: ['class'] });
+      }
+
+      // Back to interface 1
+      const back = () => { closeMenu(); cancelSeek(); stage.classList.remove('view2'); setStage(0); };
+      addEventListener('keydown', e => {
+        if (e.key !== 'Escape') return;
+        if (opts.classList.contains('open')) closeMenu();
+        else if (cancelSeek()) return;
+        else if (stage.classList.contains('view2')) back();
+      });
+    })();
+
+    // ---------- "Did you know" strip: folds to an arrow once logging starts; tips come from a small local Ollama model ----------
+    (() => {
+      const $ = id => document.getElementById(id);
+      const dyk = $('dyk'), txt = $('dykText'), ui2 = $('ui2'), stg = $('stage');
+      const FACTS = [
+        'Adults generally need 7 or more hours of sleep a night.',
+        'The WHO advises at least 150 minutes of moderate activity a week.',
+        'Pale yellow urine is a simple sign you are well hydrated.',
+        'Spreading protein across the day may aid muscle repair.',
+        'Logging a meal right away is more accurate than recalling it.',
+        'A regular sleep and wake time supports better sleep quality.',
+        'Even mild dehydration can dull focus and mood.'
+      ];
+      const mine = [];                       // personalised tips from the model, newest first
+      const pool = () => mine.concat(FACTS);
+      let i = Math.floor(Math.random() * FACTS.length) + mine.length, model, ctl = null, lastKey = '';
+
+      const show = t => { txt.style.opacity = 0; setTimeout(() => { txt.textContent = t; txt.title = t; txt.style.opacity = ''; }, 150); };
+      const fold = m => { dyk.classList.toggle('min', m); dyk.setAttribute('aria-expanded', String(!m)); };
+      txt.textContent = FACTS[i]; txt.title = FACTS[i];
+
+      const TOPICS = ['water', 'food', 'bmi', 'universal_fact', 'condition'];
+      let topicIdx = 0;
+
+      // slide 1 entries -> enriched biometric profile for the model
+      const profileText = () => {
+        const b = read(), p = [], cap = v => String(v || '').trim().slice(0, 200);
+        const w = +$('weight').dataset.si, h = +$('height').dataset.si;
+        if (b.age) p.push('age ' + b.age);
+        if (b.gender) p.push(b.gender);
+        if (w) p.push(w + ' kg');
+        if (h) p.push(h + ' cm');
+        if (w && h) {
+          const bmi = (w / ((h / 100) ** 2)).toFixed(1);
+          const bmiCat = bmi < 18.5 ? 'underweight' : bmi < 25 ? 'normal weight' : bmi < 30 ? 'overweight' : 'obese';
+          p.push(`BMI ${bmi} (${bmiCat})`);
+          p.push(`daily water need: ~${(w * 0.035).toFixed(1)}L`);
+          p.push(`protein target: ~${Math.round(w * 1.4)}g`);
+        }
+        if (cap(b.conditions)) p.push('conditions: ' + cap(b.conditions));
+        if (cap(b.history)) p.push('medical history: ' + cap(b.history));
+        return p.join(', ');
+      };
+      const clean = s => {
+        if (!s) return null;
+        s = s.replace(/<think>[\s\S]*?<\/think>/g, '').replace(/[*_`#>"\u201c\u201d]/g, '');
+        const lines = s.split('\n').map(l => l.trim()).filter(Boolean);
+        let text = lines.find(l => !/^(here('s| is)|sure|certainly|tip|note|did you know)/i.test(l)) || lines[0] || '';
+        text = text.replace(/^\s*(did you know( that)?|health tip|recovery tip|actionable tip|tip|fact|note)[:,-]?\s*/i, '').trim();
+        if (text && !/[.!?]$/.test(text)) text += '.';
+        return text.length < 10 || text.length > 250 ? null : text.charAt(0).toUpperCase() + text.slice(1);
+      };
+      async function ask(profile, forceTopic) {
+        if (ctl) ctl.abort();
+        const c = ctl = new AbortController();
+        const topic = forceTopic || TOPICS[(topicIdx++) % TOPICS.length];
+        try {
+          const r = await fetch('/api/tip', { method: 'POST', signal: c.signal, headers: JSONH, body: JSON.stringify({ profile, topic, seed: Math.random() }) });
+          const j = await r.json(); model = j.model; return clean(j.tip);
+        } catch (e) { return null; }
+      }
+      async function refresh(force) {
+        const p = profileText(); if (!p || (!force && p === lastKey)) return;
+        const f = await ask(p); if (!f) return;
+        lastKey = p; mine.unshift(f); mine.length = Math.min(mine.length, 6); i = 0; show(f);
+      }
+
+      const toggle = e => {
+        const isMin = dyk.classList.contains('min');
+        if (isMin) {
+          fold(false);
+          refresh(true);
+        } else {
+          if (e && e.target && e.target.closest('svg')) {
+            fold(true);
+          } else {
+            i = (i + 1) % pool().length;
+            show(pool()[i]);
+            refresh(true);
+          }
+        }
+      };
+      dyk.addEventListener('click', toggle);
+      dyk.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(e); } });
+
+      let was = false, onSlide = false;
+      new MutationObserver(() => { const n = ui2.classList.contains('seeking'); if (n && !was) fold(true); was = n; }).observe(ui2, { attributes: true, attributeFilter: ['class'] });
+      new MutationObserver(() => { const v = stg.classList.contains('view2'); if (v && !onSlide) refresh(false); onSlide = v; }).observe(stg, { attributes: true, attributeFilter: ['class'] });
+    })();
+
+    // ---------- Date-scoped timeline, calendar (click the clock) and session close with LLM day scoring ----------
+    window.viewDate = null;
+    window.tlAll = window.tlAll || [];
+    const MONF = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'], MONS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+    const p2 = n => String(n).padStart(2, '0'), ymdOf = d => d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
+    const parseYmd = v => { const [y, m, d] = v.split('-').map(Number); return new Date(y, m - 1, d); };
+    const pretty = v => { const d = parseYmd(v); return d.getDate() + ' ' + MONS[d.getMonth()] + ' ' + d.getFullYear(); };
+    window.formatDateShort = v => { const d = parseYmd(v); return d.getDate() + ' ' + MONS[d.getMonth()]; };
+    // same order as the server: stored date, Mongo timestamp, time inside the id; an entry with none of them is never shown on today by mistake
+    const recDate = r => {
+      if (r.date) return r.date;
+      if (r.createdAt) return ymdOf(new Date(r.createdAt));
+      const t = parseInt(String(r.id || '').slice(0, -4), 36);
+      return t > 1e12 && t < 4e12 ? ymdOf(new Date(t)) : null;
+    };
+
+    function pulseDatePill() {
+      const dt = document.getElementById('tlDateText');
+      if (dt) {
+        dt.classList.remove('pulse');
+        void dt.offsetWidth;
+        dt.classList.add('pulse');
+      }
+    }
+    window.pulseDatePill = pulseDatePill;
+
+    function renderTlDate(d) {
+      const dt = document.getElementById('tlDateText');
+      if (!dt) return;
+      const today = clockDate();
+      let label = pretty(d);
+      if (d === today) {
+        label += ' \u00b7 Today';
+      } else {
+        const curD = parseYmd(d), todD = parseYmd(today);
+        const diffDays = Math.round((curD - todD) / 86400000);
+        if (diffDays === -1) label += ' \u00b7 Yesterday';
+        else if (diffDays === 1) label += ' \u00b7 Tomorrow';
+      }
+      dt.textContent = label;
+      pulseDatePill();
+    }
+    window.renderTlDate = renderTlDate;
+
+    function shiftViewDate(deltaDays) {
+      if (typeof window.stepTimelineDay === 'function') {
+        window.stepTimelineDay(deltaDays);
+        return;
+      }
+      const cur = parseYmd(window.viewDate || clockDate());
+      cur.setDate(cur.getDate() + deltaDays);
+      const nextYmd = ymdOf(cur);
+      window.setViewDate(nextYmd);
+    }
+    window.shiftViewDate = shiftViewDate;
+
+    // the timeline shows exactly the entries logged for the chosen date
+    window.setViewDate = d => {
+      window.viewDate = d;
+      const arr = (window.tlRecords ??= []); arr.length = 0; // was undefined everywhere -> threw at load and aborted later startup code
+      window.tlAll.forEach(r => { if (recDate(r) === d) arr.push(r); });
+      if (typeof window.setRotatingTimelineDate === 'function') {
+        window.setRotatingTimelineDate(d);
+      } else {
+        window.tlRefresh && tlRefresh();
+        renderTlDate(d);
+      }
+    };
+
+    // Wire up tlDate navigation buttons
+    (() => {
+      const prevBtn = document.getElementById('tlPrevDay');
+      if (prevBtn) prevBtn.onclick = e => {
+        e.stopPropagation();
+        if (typeof window.stepTimelineDay === 'function') window.stepTimelineDay(-1);
+        else shiftViewDate(-1);
+      };
+      const nextBtn = document.getElementById('tlNextDay');
+      if (nextBtn) nextBtn.onclick = e => {
+        e.stopPropagation();
+        if (typeof window.stepTimelineDay === 'function') window.stepTimelineDay(1);
+        else shiftViewDate(1);
+      };
+      const dtText = document.getElementById('tlDateText');
+      if (dtText) {
+        dtText.onclick = e => { e.stopPropagation(); if (typeof window.openCalendar === 'function') window.openCalendar(); };
+        dtText.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (typeof window.openCalendar === 'function') window.openCalendar(); } };
+      }
+    })();
+
+  </script>
+  <script>
+    // ======================================================================
+    // 3. SLIDE 3 (chat): notes + chat, save prompt, session close + scoring
+    // ======================================================================
+
+    // ---------- Interface 3: notes from slides 1 and 2, prompt with model choice ----------
+    (() => {
+      const $ = id => document.getElementById(id);
+      const pad = n => String(n).padStart(2, '0');
+      const clock = m => pad(Math.floor(m / 60) % 24) + ':' + pad(m % 60);
+      const dur = m => Math.floor(m / 60) + 'h ' + pad(m % 60) + 'm';
+      const COL = { sleep: '#ffd84a', meals: '#a8f070', activity: '#ffb86b', hydration: '#4da3ff' };
+      const mk = (cls, txt, tag = 'div') => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt !== undefined) e.textContent = txt; return e; };
+
+      window.renderSummary = () => {
+        const b = read(), s1 = $('sum1'), s2 = $('sum2');
+        s1.replaceChildren();
+        [['age', b.age], ['gender', b.gender], ['weight', b.weight], ['height', b.height], ['conditions', b.conditions], ['history', b.history]].forEach(([k, v]) => {
+          const t = String(v || '').trim(), r = mk('nrow');
+          r.append(mk('k', k), mk('v' + (t ? '' : ' none'), t || 'not noted'));
+          s1.append(r);
+        });
+        s2.replaceChildren();
+        const recs = (window.tlRecords || []).slice().sort((a, c) => (a.at ?? a.start) - (c.at ?? c.start));
+        if (!recs.length) { s2.append(mk('empty', 'nothing logged on the timeline yet')); return; }
+        recs.forEach(r => {
+          const m = r.at ?? r.start, row = mk('nrow'), dot = mk('dotc');
+          dot.style.background = COL[r.type];
+          let txt;
+          if (r.type === 'meals') txt = 'meal · ' + (r.content || 'no description') + (r.calories ? ' · ' + r.calories + ' kcal' : '') + (r.protein ? ' · ' + r.protein + ' g protein' : '');
+          else if (r.type === 'hydration') txt = 'hydration · ' + r.ml + ' ml';
+          else if (r.type === 'sleep') txt = 'sleep · ' + clock(m) + ' → ' + clock(m + r.dur) + ' · ' + dur(r.dur);
+          else txt = 'activity · ' + (r.text || 'no description') + ' · ' + clock(m) + ' → ' + clock(m + r.dur) + ' · ' + dur(r.dur);
+          row.append(dot, mk('tm', clock(m)), mk('v', txt));
+          s2.append(row);
+        });
+      };
+
+      // model selection box (transforms in-place into wheel selector)
+      const M_ROW = 42;
+      let MODELS = [{ id: '', name: 'no models', label: '' }];
+      let model = MODELS[0];
+      window.getModelName = () => (model && model.name) || '';   // lets other scripts (day scoring) read the chosen model
+      const box = $('mdBox'), head = $('mdHead'), mdWheel = $('mdWheel');
+      let mdEls = [], mdLo = 0, mdHi = -1, mdMute = false, mdRaf = 0;
+
+      const mdIdx = () => Math.max(0, Math.min(MODELS.length - 1, Math.round(mdWheel.scrollTop / M_ROW)));
+      const mdGo = (i, smooth = true) => {
+        const target = Math.max(0, Math.min(MODELS.length - 1, i)) * M_ROW;
+        if (smooth) mdWheel.scrollTo({ top: target, behavior: 'smooth' });
+        else {
+          mdWheel.style.scrollSnapType = 'none';
+          mdWheel.scrollTop = target;
+          mdWheel.style.scrollSnapType = '';
+        }
+      };
+
+      function mdPaint() {
+        if (!MODELS.length) return;
+        const p = mdWheel.scrollTop / M_ROW, i0 = Math.floor(p) - 3, i1 = Math.ceil(p) + 3;
+        const a0 = Math.max(0, Math.min(mdLo, i0)), a1 = Math.min(mdEls.length - 1, Math.max(mdHi, i1));
+        for (let i = a0; i <= a1; i++) {
+          const e = mdEls[i]; if (!e) continue;
+          if (i < i0 || i > i1) { e.style.transform = ''; e.style.opacity = ''; continue; }
+          const d = i - p, a = Math.abs(d);
+          if (a < 0.5) {
+            e.style.transform = 'none';
+            e.style.opacity = '1';
+            e.setAttribute('aria-selected', 'true');
+          } else {
+            e.setAttribute('aria-selected', 'false');
+            const clampedA = Math.min(a, 2.5);
+            e.style.opacity = Math.max(0.18, (0.75 - clampedA * 0.35)).toFixed(2);
+            e.style.transform = `scale(${(1 - Math.min(clampedA, 2) * 0.07).toFixed(3)})`;
+          }
+        }
+        mdLo = i0; mdHi = i1;
+      }
+
+      new MutationObserver(() => { const n = $('mdName').textContent; const h = $('mdHead'); if (h) { h.title = n ? 'Model: ' + n : 'Model'; h.setAttribute('aria-label', h.title); } }).observe($('mdName'), { childList: true, characterData: true, subtree: true });
+      function mdSelect(i) {
+        const m = MODELS[i];
+        if (m) {
+          model = m;
+          $('mdName').textContent = m.name;
+          if (!box.classList.contains('open') && $('mdGhostName')) {
+            $('mdGhostName').textContent = m.name;
+          }
+          if (typeof syncThink === 'function') syncThink();
+          mdEls.forEach((el, k) => el.setAttribute('aria-selected', k === i ? 'true' : 'false'));
+        }
+      }
+
