@@ -974,3 +974,112 @@ app.post('/api/chat', async (req, reply) => {
   const contextStr = buildContext(p, dayRecs, logDate, recentScores, thread);
   const limits = await budgets(model, [...history, { role: 'user', content }], { think, message, files, images, contextLength });
 
+  const tuned = studio.applyToChat({
+    system: systemPrompt(whenText(clock, tz)) + '\n\n' + contextStr,
+    options: { ...limits, temperature: 0.4 },
+    think: !!think,
+    keepAlive: '30m'
+  });
+
+  const promptMessages = [
+    { role: 'system', content: tuned.system },
+    ...history,
+    { role: 'user', content, ...(images?.length ? { images } : {}) }
+  ];
+
+  reply.hijack();
+  const res = reply.raw;
+  res.writeHead(200, {
+    'Content-Type': 'text/plain; charset=utf-8',
+    'Cache-Control': 'no-cache',
+    'X-Accel-Buffering': 'no',
+    'X-Thread-Id': threadId
+  });
+  const ac = new AbortController();
+  res.on('close', () => { if (!res.writableEnded) ac.abort(); });
+
+  let full = '', failed = false, thinking = false;
+  const startedAt = Date.now();
+  let ttftMs = null, finalChunk = null;
+  try {
+    const r = await fetch(OLLAMA + '/api/chat', {
+      method: 'POST',
+      signal: ac.signal,
+      headers: JSONH,
+      body: JSON.stringify({
+        model,
+        messages: promptMessages,
+        stream: true,
+        think: tuned.think,
+        keep_alive: tuned.keepAlive || '30m',
+        options: tuned.options,
+        format: tuned.format
+      })
+    });
+    if (!r.ok) throw new Error(`Ollama ${r.status}: ${await r.text()}`);
+    const dec = new TextDecoder();
+    let buf = '';
+    for await (const chunk of r.body) {
+      buf += dec.decode(chunk, { stream: true });
+      let nl;
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (!line) continue;
+        const parsed = JSON.parse(line);
+        if (parsed.done) finalChunk = parsed;
+        const m = parsed.message;
+        if (m?.thinking) {
+          if (ttftMs == null) ttftMs = Date.now() - startedAt;
+          if (!thinking) { res.write('<think>'); thinking = true; }
+          res.write(m.thinking);
+        }
+        if (m?.content) {
+          if (ttftMs == null) ttftMs = Date.now() - startedAt;
+          if (thinking) { res.write('</think>'); thinking = false; }
+          full += m.content;
+          res.write(m.content);
+        }
+      }
+    }
+  } catch (e) {
+    failed = true;
+    if (!res.destroyed && !ac.signal.aborted) res.write('\n[error: ' + e.message + ']');
+  }
+  if (thinking && !res.destroyed) res.write('</think>');
+  res.end();
+
+  studio.recordLlmCall({
+    purpose: 'chat',
+    model,
+    startedAt,
+    ttftMs,
+    final: finalChunk,
+    success: !failed,
+    error: failed ? 'chat stream error' : null,
+    numCtx: tuned.options?.num_ctx,
+    think: tuned.think,
+    temperature: tuned.options?.temperature,
+    presetId: tuned.presetId
+  });
+
+  if (!failed && full.trim()) {
+    await touch(sid);
+    await sessions.updateOne({ _id: sid }, { $set: { lastModel: model } });
+    const s = await sessions.findOne({ _id: sid });
+    const expiresAt = s?.saved ? undefined : new Date(Date.now() + KEEP_MS);
+
+    const now = new Date();
+    await messages.insertMany([
+      { _id: randomUUID(), threadId, profileId: sid, role: 'user', content: message, ...(attachments.length ? { attachments } : {}), model, createdAt: now, ...(expiresAt ? { expiresAt } : {}) },
+      { _id: randomUUID(), threadId, profileId: sid, role: 'assistant', content: full, model, createdAt: new Date(now.getTime() + 1), ...(expiresAt ? { expiresAt } : {}) }
+    ]);
+    await threads.updateOne({ _id: threadId }, { $set: { updatedAt: new Date(), model } });
+
+    autoTitleThread(threadId, message, model).catch(() => { });
+  }
+});
+
+console.log('Bio-metrics server: day-scoring v3');
+await app.listen({ port: +process.env.PORT || 3000, host: '127.0.0.1' });
+console.log('Bio-metrics running at http://127.0.0.1:' + (process.env.PORT || 3000));
