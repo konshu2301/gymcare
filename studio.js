@@ -1,0 +1,89 @@
+// GymAI Studio: server side.
+// Adds /studio (dashboard) and /studio/api/* to the GymCare Fastify app, and owns the
+// separate metrics database (default name: gymcare_metrics).
+//
+//   import { registerStudio } from './studio.js';
+//   const studio = await registerStudio(app, { mongo, OLLAMA, here });
+//
+// Collections in the metrics DB:
+//   llm_calls         one row per model call (numbers only, never text)
+//   guardrail_events  one row per guardrail check
+//   presets           saved tuning configs; at most one has active:true and is used by the app chat
+//
+// Privacy rule: nothing here stores prompts, replies, health values, audio or images.
+
+import { readFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+
+// ───────────── tunable options: single source of truth, sent to the UI ─────────────
+// def = Ollama's usual default (shown as a hint; an option is only sent when its override box is ticked)
+export const OPTION_SPEC = [
+  { key: 'temperature', group: 'Sampling', label: 'Temperature', type: 'range', min: 0, max: 2, step: 0.05, def: 0.8, help: 'Randomness. Low = focused and repeatable, high = creative.' },
+  { key: 'top_k', group: 'Sampling', label: 'Top-K', type: 'int', min: 0, max: 200, step: 1, def: 40, help: 'Only sample from the K most likely tokens. 0 disables.' },
+  { key: 'top_p', group: 'Sampling', label: 'Top-P', type: 'range', min: 0, max: 1, step: 0.01, def: 0.9, help: 'Nucleus sampling: smallest set of tokens whose probabilities add to P.' },
+  { key: 'min_p', group: 'Sampling', label: 'Min-P', type: 'range', min: 0, max: 1, step: 0.01, def: 0, help: 'Drop tokens less likely than P times the best token.' },
+  { key: 'typical_p', group: 'Sampling', label: 'Typical-P', type: 'range', min: 0, max: 1, step: 0.01, def: 1, help: 'Locally typical sampling. 1 disables.' },
+  { key: 'seed', group: 'Sampling', label: 'Seed', type: 'int', min: 0, max: 2147483647, step: 1, def: 0, help: 'Fixed seed + temperature 0 gives repeatable output.' },
+
+  { key: 'repeat_penalty', group: 'Penalties', label: 'Repeat penalty', type: 'range', min: 0.5, max: 2, step: 0.01, def: 1.1, help: 'Above 1 discourages repeating recent tokens.' },
+  { key: 'repeat_last_n', group: 'Penalties', label: 'Repeat window', type: 'int', min: -1, max: 8192, step: 1, def: 64, help: 'How many recent tokens the repeat penalty looks at. 0 off, -1 = whole context.' },
+  { key: 'presence_penalty', group: 'Penalties', label: 'Presence penalty', type: 'range', min: -2, max: 2, step: 0.05, def: 0, help: 'Penalise any token that has already appeared.' },
+  { key: 'frequency_penalty', group: 'Penalties', label: 'Frequency penalty', type: 'range', min: -2, max: 2, step: 0.05, def: 0, help: 'Penalise tokens in proportion to how often they appeared.' },
+  { key: 'penalize_newline', group: 'Penalties', label: 'Penalise newlines', type: 'bool', def: true, help: 'Apply the repeat penalty to newline tokens too.' },
+
+  { key: 'mirostat', group: 'Mirostat', label: 'Mirostat mode', type: 'int', min: 0, max: 2, step: 1, def: 0, help: '0 off, 1 Mirostat, 2 Mirostat 2.0. Replaces top-k/top-p style sampling.' },
+  { key: 'mirostat_tau', group: 'Mirostat', label: 'Mirostat tau', type: 'range', min: 0, max: 10, step: 0.1, def: 5, help: 'Target surprise. Lower = more focused text.' },
+  { key: 'mirostat_eta', group: 'Mirostat', label: 'Mirostat eta', type: 'range', min: 0, max: 1, step: 0.01, def: 0.1, help: 'Learning rate of the feedback loop.' },
+
+  { key: 'num_ctx', group: 'Length & context', label: 'Context window', type: 'int', min: 512, max: 262144, step: 512, def: 4096, help: 'Tokens of prompt + reply the model can hold. Bigger = more memory and slower.' },
+  { key: 'num_predict', group: 'Length & context', label: 'Max reply tokens', type: 'int', min: -2, max: 32768, step: 16, def: -1, help: 'Hard limit on reply length. -1 unlimited, -2 fill context.' },
+  { key: 'num_keep', group: 'Length & context', label: 'Keep first N tokens', type: 'int', min: 0, max: 4096, step: 1, def: 4, help: 'Tokens from the start of the prompt that are never dropped when context fills.' },
+  { key: 'stop', group: 'Length & context', label: 'Stop sequences', type: 'list', def: [], help: 'Generation ends when any of these appear. Up to 8.' },
+
+  { key: 'num_batch', group: 'Runtime', label: 'Batch size', type: 'int', min: 1, max: 4096, step: 1, def: 512, help: 'Prompt tokens processed per step. Affects speed and VRAM.' },
+  { key: 'num_gpu', group: 'Runtime', label: 'GPU layers', type: 'int', min: -1, max: 999, step: 1, def: -1, help: 'Layers offloaded to GPU. -1 auto, 0 CPU only.' },
+  { key: 'num_thread', group: 'Runtime', label: 'CPU threads', type: 'int', min: 0, max: 256, step: 1, def: 0, help: '0 = let Ollama decide.' },
+  { key: 'use_mmap', group: 'Runtime', label: 'Memory-map weights', type: 'bool', def: true, help: 'Load weights lazily from disk.' }
+];
+const SPEC = Object.fromEntries(OPTION_SPEC.map(s => [s.key, s]));
+
+export function sanitizeOptions(o) {
+  const out = {};
+  if (!o || typeof o !== 'object') return out;
+  for (const [k, v] of Object.entries(o)) {
+    const s = SPEC[k];
+    if (!s || v === null || v === undefined) continue;
+    if (s.type === 'bool') { out[k] = !!v; continue; }
+    if (s.type === 'list') {
+      const arr = (Array.isArray(v) ? v : []).map(x => String(x).slice(0, 40)).filter(Boolean).slice(0, 8);
+      if (arr.length) out[k] = arr;
+      continue;
+    }
+    let n = +v;
+    if (!Number.isFinite(n)) continue;
+    n = Math.max(s.min, Math.min(s.max, n));
+    out[k] = s.type === 'int' ? Math.round(n) : n;
+  }
+  return out;
+}
+
+const KEEP_ALIVE_RE = /^(-1|0|\d+(\.\d+)?(ms|s|m|h)?)$/;
+const cleanKeepAlive = v => (typeof v === 'string' && KEEP_ALIVE_RE.test(v.trim())) ? v.trim() : null;
+const cleanFormat = v => v === 'json' ? 'json' : (v && typeof v === 'object' ? v : null);
+const slug = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+const round = (n, d = 1) => Number.isFinite(n) ? Math.round(n * 10 ** d) / 10 ** d : null;
+
+// Ollama's final chunk (or whole non-stream reply) → our metric numbers. Durations come in nanoseconds.
+export function statsFromFinal(f, { startedAt, ttftMs, numCtx } = {}) {
+  f = f || {};
+  const ms = ns => (Number.isFinite(+ns) && +ns > 0) ? +ns / 1e6 : null;
+  const pt = Number.isFinite(+f.prompt_eval_count) ? +f.prompt_eval_count : null;
+  const ct = Number.isFinite(+f.eval_count) ? +f.eval_count : null;
+  const evalS = ms(f.eval_duration), promptS = ms(f.prompt_eval_duration);
+  const total = ms(f.total_duration) ?? (startedAt ? Date.now() - startedAt : null);
+  return {
+    promptTokens: pt,
+    completionTokens: ct,
+    totalDurationMs: round(total, 0),
+    loadMs: round(ms(f.load_duration), 0),
