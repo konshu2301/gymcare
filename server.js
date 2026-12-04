@@ -649,3 +649,111 @@ async function scoreRun(sid, overrideModel) {
         }
         note = String(o.note || '').slice(0, 140);
       } catch (e) {
+        console.error('[score]', date, 'model scoring failed:', e.message);
+      }
+    }
+    if (!note) {
+      note = `Estimate based on logged sleep (${dur(t.sleep)}), activity (${dur(t.act)}), and hydration.`;
+    }
+    const s = await sessions.findOne({ _id: sid });
+    const expiresAt = s?.saved ? undefined : new Date(Date.now() + KEEP_MS);
+    await dayscores.replaceOne(
+      { _id: sid + ':' + date },
+      {
+        _id: sid + ':' + date,
+        profileId: sid,
+        date,
+        score,
+        note,
+        sig,
+        model: model || null,
+        at: new Date(),
+        ...(expiresAt ? { expiresAt } : {})
+      },
+      { upsert: true }
+    );
+  }
+}
+
+// Session status and "create a profile": saving keeps the session forever, otherwise purge() removes it after 3 days
+app.get('/api/session', async req => {
+  const sid = sidOf(req);
+  const [s, p, n, msgCount] = await Promise.all([sessions.findOne({ _id: sid }), profiles.findOne({ _id: sid }), records.countDocuments({ profileId: sid }), messages.countDocuments({ profileId: sid })]);
+  const hasProfile = !!p && ['age', 'gender', 'weight_kg', 'height_cm', 'conditions', 'medical_history'].some(k => p[k] != null && String(p[k]).trim() !== '');
+  const hasChat = msgCount > 0;
+  return { saved: !!s?.saved, name: s?.name || null, hasChat, hasData: hasProfile || n > 0 || hasChat };
+});
+app.post('/api/session/save', async (req, reply) => {
+  const sid = sidOf(req), name = String(req.body?.name || '').trim().slice(0, 40), saveChat = req.body?.saveChat !== false;
+  if (!name) return reply.code(400).send({ error: 'name required' });
+  const nameLower = name.toLowerCase();
+  if (await sessions.findOne({ saved: true, nameLower, _id: { $ne: sid } })) return reply.code(409).send({ error: 'name taken' });
+  await sessions.updateOne({ _id: sid }, { $set: { saved: true, name, nameLower, saveChat, savedAt: new Date() }, $unset: { expiresAt: '' }, $setOnInsert: { createdAt: new Date() } }, { upsert: true });
+  await Promise.all([
+    records.updateMany({ profileId: sid }, { $unset: { expiresAt: '' } }),
+    dayscores.updateMany({ profileId: sid }, { $unset: { expiresAt: '' } }),
+    threads.updateMany({ profileId: sid }, { $unset: { expiresAt: '' } }),
+    messages.updateMany({ profileId: sid }, { $unset: { expiresAt: '' } })
+  ]);
+  if (!saveChat) {
+    await Promise.all([
+      threads.deleteMany({ profileId: sid }),
+      messages.deleteMany({ profileId: sid })
+    ]);
+  }
+  return { ok: true };
+});
+
+// Update selected model for session
+app.post('/api/session/model', async req => {
+  const sid = sidOf(req), model = String(req.body?.model || '').trim();
+  if (model) {
+    await touch(sid);
+    await sessions.updateOne({ _id: sid }, { $set: { lastModel: model } });
+  }
+  return { ok: true };
+});
+
+// "Close session" button: mark the session closed (saved sessions are kept, unsaved ones are purged 3 days after creation)
+app.post('/api/session/close', async req => {
+  const sid = sidOf(req);
+  if (req.query?.score === '0') return { ok: true, scoring: false };   // the user unticked "Score my day" in the closing window
+  if (req.query?.bg) { scoreSession(sid).catch(e => console.error('day scoring failed:', e.message)); return { ok: true, scoring: true }; }   // window closing: score in the background, answer now
+  await Promise.race([scoreSession(sid).catch(e => console.error('day scoring failed:', e.message)), new Promise(r => setTimeout(r, 45000))]);
+  return { ok: true };
+});
+
+// score the days now without closing the session (the page calls this when midnight passes while the app is open)
+app.post('/api/session/score', async req => {
+  const sid = sidOf(req);
+  const model = typeof req.body?.model === 'string' ? req.body.model.trim() : null;
+  if (model) await sessions.updateOne({ _id: sid }, { $set: { lastModel: model } });
+  await Promise.race([scoreSession(sid, model).catch(e => console.error('day scoring failed:', e.message)), new Promise(r => setTimeout(r, 45000))]);
+  return { ok: true };
+});
+
+// ---------- Chat Threads API ----------
+app.get('/api/threads', async req => {
+  const sid = sidOf(req);
+  const list = await threads.find({ profileId: sid }).sort({ updatedAt: -1 }).toArray();
+  const counts = await messages.aggregate([
+    { $match: { profileId: sid } },
+    { $group: { _id: '$threadId', count: { $sum: 1 }, lastMsg: { $last: '$content' } } }
+  ]).toArray();
+  const countMap = new Map(counts.map(c => [c._id, c]));
+  return {
+    threads: list.map(t => ({
+      id: t._id,
+      title: t.title || 'Untitled Chat',
+      date: t.date || null,
+      model: t.model || null,
+      updatedAt: t.updatedAt,
+      messageCount: countMap.get(t._id)?.count || 0,
+      preview: (countMap.get(t._id)?.lastMsg || '').slice(0, 60)
+    }))
+  };
+});
+
+app.post('/api/threads', async req => {
+  const sid = sidOf(req);
+  const title = String(req.body?.title || '').trim().slice(0, 60) || 'New Conversation';
