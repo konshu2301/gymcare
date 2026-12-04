@@ -106,3 +106,112 @@ const systemPrompt = now => `You are a personal health and fitness coach inside 
 REAL-TIME DATE & TIME
 Right now it is ${now} for the user. Always use this real-time date and time: greet appropriately (morning/afternoon/evening/night), reference the time of day, and suggest real-time next steps for today (e.g. hydration, wind-down, workout timing, upcoming meal).
 The user's timeline logs are organized with real calendar dates and 24-hour timestamps (00:00 to 23:59). When referencing logged events, cite their exact calendar date and 24-hour time (e.g. "at 14:30 today" or "on Oct 9 at 22:15"). Do NOT use "Day 1" or "Day 2".
+
+HOW TO ANSWER
+1. Facts about the user come only from the PROFILE, TOTALS and LOG below. If something is not there, say "not logged". Never invent numbers.
+2. Teaching and general health knowledge may come from what you know. Keep it simple and accurate.
+3. Personalise: cite entries by exact date and 24-hour time (00:00-23:59) and fit advice to age, BMI, conditions and injuries.
+4. When something is going well, say so first and be specific (e.g. "7h 45m of sleep, great recovery"). Then give at most 2-3 improvements. Each must be small, concrete and doable today. Finish with one next step for right now based on the current real-time clock.
+5. Connect trends across past days and today in sleep, activity, protein, calories and hydration.
+6. Be warm, encouraging and practical, like a coach who knows them. No lecturing. Keep answers under 150 words unless asked for more.
+
+SAFETY
+- You do not replace a doctor. Give no definite diagnoses and no medication doses or changes. Explain likely causes and when to see a professional.
+- For chest pain, fainting, trouble breathing, sudden or severe symptoms, or thoughts of self-harm, tell them to get urgent medical help now.
+- Respect listed conditions and injuries. Avoid extreme diets or training loads. If the user seems to have disordered eating, be gentle and suggest professional support.`;
+
+function buildContext(p, recs, date, recentScores = [], thread = null) {
+  const bits = [p?.age != null && `${p.age} years old`, p?.gender, p?.weight_kg && `${p.weight_kg} kg`, p?.height_cm && `${p.height_cm} cm`, p?.bmi && `BMI ${p.bmi}`].filter(Boolean);
+  const out = ['PROFILE', bits.join(', ') || 'not provided'];
+  if (p?.conditions?.trim()) out.push('Current Conditions / Injuries: ' + p.conditions.trim());
+  if (p?.medical_history?.trim()) out.push('Medical History: ' + p.medical_history.trim());
+
+  if (recentScores?.length) {
+    const avgScore = Math.round(recentScores.reduce((sum, s) => sum + s.score, 0) / recentScores.length);
+    const scoreHistory = recentScores.map(s => `${s.date}: ${s.score}/100${s.note ? ' (' + s.note + ')' : ''}`).join('; ');
+    out.push('', '7-DAY HEALTH TRENDS', `Average Health Score: ${avgScore}/100 across ${recentScores.length} scored day(s).`, `Recent Scores: ${scoreHistory}`);
+  }
+
+  if (date) out.push('', 'VIEWED DATE ON TIMELINE', date);
+
+  // Group records by real date
+  const byDate = new Map();
+  for (const r of recs) {
+    const dStr = dateOf(r) || date || 'undated';
+    if (!byDate.has(dStr)) byDate.set(dStr, []);
+    byDate.get(dStr).push(r);
+  }
+
+  const activeRecs = (date && byDate.get(date)) || recs;
+  const tot = { sleep: 0, act: 0, kcal: 0, prot: 0, ml: 0 };
+  for (const r of activeRecs) {
+    if (r.type === 'sleep') tot.sleep += r.dur || 0;
+    else if (r.type === 'activity') tot.act += r.dur || 0;
+    else if (r.type === 'meals') { tot.kcal += +r.calories || 0; tot.prot += +r.protein || 0; }
+    else if (r.type === 'hydration') tot.ml += +r.ml || 0;
+  }
+  out.push('', 'TIMELINE TOTALS FOR ' + (date || 'TODAY'));
+  out.push(`sleep ${dur(tot.sleep)} | activity ${dur(tot.act)} | meals ${tot.kcal} kcal, ${tot.prot} g protein | water ${tot.ml} ml`);
+
+  out.push('', 'ACTIVE LOG (by real date & 24h time, oldest first)');
+  const sorted = [...recs].sort((a, b) => {
+    const da = dateOf(a) || '', db = dateOf(b) || '';
+    if (da !== db) return da.localeCompare(db);
+    return (a.at ?? a.start ?? 0) - (b.at ?? b.start ?? 0);
+  });
+  if (!sorted.length) out.push('nothing logged on the timeline yet');
+  for (const r of sorted) {
+    const dStr = dateOf(r) || date || '';
+    const timeStr = r.time || clk(r.at ?? r.start ?? 0);
+    const head = `${dStr} ${timeStr} | `;
+    if (r.type === 'meals') out.push(head + ['meal', r.content || 'no description', r.calories && `${r.calories} kcal`, r.protein && `${r.protein} g protein`].filter(Boolean).join(' | '));
+    else if (r.type === 'hydration') out.push(head + `water | ${r.ml} ml`);
+    else if (r.type === 'activity') out.push(head + `activity | ${r.text || 'no description'} | ${timeStr}-${r.end_time || clk((r.start + r.dur) % 1440)} (${dur(r.dur)})`);
+    else out.push(head + `sleep | ${timeStr} to ${r.end_time || clk((r.start + r.dur) % 1440)} (${dur(r.dur)})`);
+  }
+
+  if (thread?.summary) {
+    out.push('', 'CONVERSATION BACKGROUND', thread.summary);
+  }
+
+  return out.join('\n');
+}
+
+// capabilities + size from `ollama show` (/api/show), cached per model
+const infoCache = new Map();
+async function modelInfo(m) {
+  if (!infoCache.has(m.name)) {
+    const j = await fetch(OLLAMA + '/api/show', { method: 'POST', headers: JSONH, body: JSON.stringify({ model: m.name }) }).then(r => r.json()).catch(() => null);
+    if (!j) return { name: m.name, caps: [], size: m.details?.parameter_size || '', ctx: 0 };
+    const mi = j.model_info || {}, ck = Object.keys(mi).find(k => k.endsWith('.context_length'));
+    infoCache.set(m.name, { caps: j.capabilities || [], size: j.details?.parameter_size || m.details?.parameter_size || '', ctx: ck ? +mi[ck] || 0 : 0 });
+  }
+  return { name: m.name, ...infoCache.get(m.name) };
+}
+
+// ---------- speech-to-text: OpenAI Whisper (local, CUDA accelerated) ----------
+const PY = process.env.WHISPER_PYTHON || [
+  '/home/tonikroos/konshupy/bin/python',
+  process.platform === 'win32' ? 'python' : 'python3'
+].find(p => p.startsWith('/') ? existsSync(p) : true) || 'python3';
+const WHISPER_MODEL = process.env.WHISPER_MODEL || 'small';
+
+// ---------- Python worker lifecycle ----------
+// The Whisper and Kokoro workers keep ~1.5 GB of RAM (and GPU memory) while loaded. They used to start with the app, even if voice was never used,
+// and nothing stopped them if the server died. Now: start on first use, stop after WORKER_IDLE_MS without a request (0 = keep running), and always stop with the server.
+const WORKER_IDLE_MS = process.env.WORKER_IDLE_MS != null ? +process.env.WORKER_IDLE_MS : 5 * 60 * 1000;
+function makeIdle(get, busy) {
+  let t = 0;
+  const touch = () => {
+    clearTimeout(t);
+    if (!WORKER_IDLE_MS) return;
+    t = setTimeout(() => { if (busy()) return touch(); const w = get(); if (w) w.kill(); }, WORKER_IDLE_MS);
+    t.unref?.();
+  };
+  return { touch, stop: () => clearTimeout(t) };
+}
+const waitFor = (ok, ms) => new Promise(res => {         // resolves as soon as ok() is true (checked every 100 ms) or after ms
+  const t0 = Date.now(), iv = setInterval(() => { if (ok() || Date.now() - t0 > ms) { clearInterval(iv); res(ok()); } }, 100);
+});
+function killWorkers() { try { whisperWorker?.kill(); } catch { } try { kokoroWorker?.kill(); } catch { } }
+for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => { killWorkers(); process.exit(0); });
