@@ -431,3 +431,436 @@
       transform: translateX(30px) scale(.55);
       opacity: 0;
       visibility: hidden;
+      pointer-events: none;
+      transition: opacity .25s ease, transform .35s cubic-bezier(.4, 0, .2, 1), visibility 0s .35s
+    }
+
+    #toggle .tg-in {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      border-radius: 999px;
+      background: #000;
+      overflow: hidden
+    }
+
+    #toggle .tg-knob {
+      position: absolute;
+      left: 6px;
+      right: 6px;
+      top: 68px;
+      height: 34px;
+      border-radius: 999px;
+      background: var(--kc);
+      transition: background .2s ease
+    }
+
+    #toggle:focus-within .tg-knob {
+      box-shadow: 0 0 0 2px rgba(255, 255, 255, .25)
+    }
+
+    #tgWheel {
+      position: absolute;
+      inset: 0;
+      overflow-y: scroll;
+      overflow-x: hidden;
+      scroll-snap-type: y mandatory;
+      overscroll-behavior: contain;
+      touch-action: pan-y;
+      cursor: ns-resize;
+      outline: none;
+      -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 16%, #000 84%, transparent 100%);
+      mask-image: linear-gradient(180deg, transparent 0, #000 16%, #000 84%, transparent 100%)
+    }
+
+    #tgWheel .wl {
+      padding: 68px 0
+    }
+
+    #tgWheel .wi {
+      height: 34px;
+      line-height: 34px;
+      font-size: 14px;
+      text-align: center;
+      color: #fff;
+      scroll-snap-align: center;
+      scroll-snap-stop: always;
+      user-select: none;
+      -webkit-user-select: none;
+      white-space: nowrap
+    }
+
+    #tgWheel .wi.sel {
+      color: var(--kfg);
+      font-weight: 400
+    }
+
+    /* side tab (Group_43.svg) on the middle of the right edge; the toggle pops out of it */
+    #tgTab {
+      position: absolute;
+      right: 0;
+      top: 50%;
+      width: 20px;
+      height: 94px;
+      margin-top: -47px;
+      padding: 0;
+      border: 0;
+      background: none;
+      cursor: pointer;
+      outline: none;
+      z-index: 12;
+      transition: filter .2s ease, transform .45s cubic-bezier(.2, .9, .3, 1.1)
+    }
+
+    #shell.tg-open #tgTab {
+      transform: translateX(4px) scale(.7);
+      transform-origin: 0 50%
+    }
+
+    #tgTab svg {
+      width: 100%;
+      height: 100%;
+      overflow: visible;
+      transition: transform .45s cubic-bezier(.2, .9, .3, 1)
+    }
+
+    #shell.tg-open #tgTab svg {
+      transform: scaleX(-1)
+    }
+
+    #tgTab .tg-chev {
+      stroke: #fff;
+      stroke-opacity: .7;
+      transition: stroke-opacity .2s
+    }
+
+    #tgTab:hover .tg-chev,
+    #tgTab:focus-visible .tg-chev {
+      stroke-opacity: 1
+    }
+
+    #tgTab:focus-visible {
+      filter: drop-shadow(0 0 6px rgba(255, 255, 255, .6))
+    }
+
+    #toggle,
+    #tgTab {
+      animation: uiBloomIn .34s var(--ease) .5s both
+    }
+
+    /* keep content clear of the toggle while it is out */
+    #shell.tg-open .view {
+      padding-right: 150px
+    }
+
+    .view {
+      transition: opacity .5s cubic-bezier(.25, 1, .5, 1), filter .5s cubic-bezier(.25, 1, .5, 1), visibility 0s .5s, padding-right .45s cubic-bezier(.2, .9, .3, 1.1)
+    }
+
+    .view.on {
+      transition: opacity .5s cubic-bezier(.25, 1, .5, 1), filter .5s cubic-bezier(.25, 1, .5, 1), visibility 0s, padding-right .45s cubic-bezier(.2, .9, .3, 1.1)
+    }
+
+    /* ====== CONTROLS (pill buttons, fields) ====== */
+    .btn,
+    .tab {
+      position: relative;
+      isolation: isolate;
+      border: 2px solid var(--line);
+      background: var(--btn);
+      border-radius: 999px;
+      padding: 7px 18px;
+      font-size: 12.5px;
+      cursor: pointer;
+      outline: none;
+      white-space: nowrap;
+      transition: background .2s, border-color .2s, color .2s, transform .2s
+    }
+
+    .btn:hover,
+    .tab:hover {
+      background: var(--hov);
+      border-color: var(--line2)
+    }
+
+    .btn:active {
+      transform: scale(.97)
+    }
+
+    .btn[disabled] {
+      opacity: .35;
+      pointer-events: none
+    }
+
+    .btn.pri,
+    .tab.on {
+      background: #fff;
+      color: #000;
+      border-color: #fff
+    }
+
+    .btn.pri:hover,
+    .tab.on:hover {
+      background: var(--ink2)
+    }
+
+    .btn.dng:hover {
+      background: #8b1e1e;
+      border-color: var(--red);
+      color: #fff
+    }
+
+    .btn.sm {
+      padding: 3px 12px;
+      font-size: 11px
+    }
+
+    .tab {
+      padding: 6px 16px;
+      font-size: 12px
+    }
+
+    .gl::before {
+      content: "";
+      position: absolute;
+      inset: -5px;
+      z-index: -2;
+      border-radius: inherit;
+      background: radial-gradient(circle 120px at var(--mx, 50%) var(--my, 50%), #fff 0%, rgba(255, 255, 255, .55) 35%, rgba(255, 255, 255, 0) 75%);
+      filter: blur(11px);
+      opacity: var(--o, .12);
+      pointer-events: none;
+      transition: opacity .25s ease, inset .3s ease
+    }
+
+    .gl::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+      border-radius: inherit;
+      background: var(--bg, var(--btn));
+      pointer-events: none;
+      transition: background .2s
+    }
+
+    .gl:hover::before,
+    .gl:focus-within::before {
+      inset: -7px
+    }
+
+    .btn.gl,
+    .tab.gl {
+      background: none !important
+    }
+
+    .btn.gl::after,
+    .tab.gl::after {
+      background: var(--btn)
+    }
+
+    .btn.gl:hover::after,
+    .tab.gl:hover::after {
+      background: var(--hov)
+    }
+
+    .btn.pri.gl::after,
+    .tab.on.gl::after {
+      background: #fff
+    }
+
+    .btn.pri.gl:hover::after,
+    .tab.on.gl:hover::after {
+      background: var(--ink2)
+    }
+
+    .btn.dng.gl:hover::after {
+      background: #8b1e1e
+    }
+
+    .btn.gl {
+      color: inherit
+    }
+
+    .btn.pri.gl,
+    .tab.on.gl {
+      color: #000
+    }
+
+    .field {
+      width: 100%;
+      background: var(--field);
+      border: 2px solid #1b1b1b;
+      border-radius: 999px;
+      padding: 7px 16px;
+      font-size: 12.5px;
+      outline: none;
+      transition: border-color .2s
+    }
+
+    .field:focus {
+      border-color: var(--line2)
+    }
+
+    select.field {
+      appearance: none;
+      -webkit-appearance: none;
+      padding-right: 34px;
+      cursor: pointer;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%23fff' stroke-opacity='.6' fill='none' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 14px center
+    }
+
+    select.field option {
+      background: #141414;
+      color: #fff
+    }
+
+    textarea.field {
+      border-radius: 24px;
+      resize: vertical;
+      line-height: 1.5;
+      padding: 12px 18px;
+      min-height: 46px
+    }
+
+    input.field.n {
+      width: 84px;
+      padding: 4px 10px;
+      text-align: right;
+      font-size: 11.5px
+    }
+
+    input[type=range] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 4px;
+      border-radius: 4px;
+      background: var(--line);
+      outline: none;
+      cursor: pointer
+    }
+
+    input[type=range]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #fff;
+      border: 0;
+      box-shadow: 0 0 10px rgba(255, 255, 255, .55)
+    }
+
+    input[type=range]:disabled {
+      opacity: .3;
+      cursor: default
+    }
+
+    input[type=range]:disabled::-webkit-slider-thumb {
+      box-shadow: none;
+      background: var(--line2)
+    }
+
+    .seg {
+      display: inline-flex;
+      background: var(--field);
+      border: 2px solid #1b1b1b;
+      border-radius: 999px;
+      padding: 2px
+    }
+
+    .seg button {
+      background: none;
+      border: 0;
+      border-radius: 999px;
+      padding: 3px 13px;
+      font-size: 11px;
+      cursor: pointer;
+      opacity: .6;
+      transition: all .2s
+    }
+
+    .seg button:hover {
+      opacity: 1
+    }
+
+    .seg button.on {
+      background: #fff;
+      color: #000;
+      opacity: 1
+    }
+
+    .tog {
+      width: 30px;
+      height: 18px;
+      border-radius: 999px;
+      background: var(--btn);
+      border: 2px solid var(--line);
+      position: relative;
+      cursor: pointer;
+      padding: 0;
+      flex: none;
+      transition: all .2s
+    }
+
+    .tog::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--line2);
+      transition: all .25s var(--spring)
+    }
+
+    .tog[aria-checked=true] {
+      background: #fff;
+      border-color: #fff
+    }
+
+    .tog[aria-checked=true]::after {
+      left: 14px;
+      background: #000
+    }
+
+    /* ====== CARDS / PANELS ====== */
+    .card {
+      position: relative;
+      isolation: isolate;
+      --bg: var(--shell);
+      border-radius: 34px;
+      padding: 18px 22px
+    }
+
+    .panel {
+      background: var(--panel);
+      border-radius: 26px;
+      padding: 14px 16px
+    }
+
+    .row {
+      display: flex;
+      gap: 14px;
+      align-items: center
+    }
+
+    .col {
+      display: flex;
+      flex-direction: column;
+      gap: 14px
+    }
+
+    .grid {
+      display: grid;
+      gap: 16px
+    }
+
+    .g-kpi {
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr))
+    }
+
+    .g-2 {
