@@ -1731,3 +1731,437 @@
             kpi(fmtN(s.tps, 1), 'tok/s', 'generation speed', '#a8f070'),
             kpi(fmtN(s.ptps, 0), 'tok/s', 'prompt processing', '#64d2ff'),
             kpi(fmtMs(s.load), '', 'avg cold-load time', '#ffb86b'),
+            kpi(fmtN(s.ctx, 1), '%', 'avg context used', '#64d2ff'),
+            kpi(fmtN(s.pt), '', 'prompt tokens', '#4da3ff'),
+            kpi(fmtN(s.ct), '', 'reply tokens', '#4da3ff')),
+          S.truncated ? h('div', { class: 'hint', style: 'margin:8px 6px' }, 'Showing the newest 3000 calls in this range.') : '',
+          h('div', { class: 'grid g-2', style: 'margin-top:16px' },
+            chartBox('Time to first token', 'ms · dots = calls, line = median', timeChart(rows.filter(r => r.success), 'ttftMs', '#ffd84a', fmtMs)),
+            chartBox('Generation speed', 'tokens / second', timeChart(rows.filter(r => r.success), 'tokensPerSec', '#a8f070', v => fmtN(v, 0))),
+            chartBox('Calls over time', 'blue ok · red failed', volumeChart(rows)),
+            chartBox('Context window used', '% of num_ctx per call', histChart(rows.map(r => r.contextUtilizationPct), '#64d2ff'))),
+          h('div', { class: 'grid g-2', style: 'margin-top:16px' },
+            h('div', { class: 'card gl' }, h('h2', {}, 'By model'), h('div', { class: 'panel' }, tbl)),
+            h('div', { class: 'card gl' }, h('h2', {}, 'By purpose'), barList(byPurpose, v => fmtN(v)))),
+          h('div', { class: 'grid g-2', style: 'margin-top:16px' }, running, guard));
+      }
+
+      // ───────────────────────── PLAYGROUND ─────────────────────────
+      let pgRefs = null;
+      function buildPlayground() {
+        const root = $('#v-play');
+        const out = h('div', { class: 'panel convo no-scroll' });
+        const sysBox = h('textarea', { class: 'field', rows: 3, placeholder: 'System prompt (optional). Describe the persona, e.g. "You are a strict strength coach."' }); sysBox.value = S.sys;
+        sysBox.addEventListener('input', () => { S.sys = sysBox.value; });
+        const inp = h('textarea', { class: 'field', rows: 3, placeholder: 'Message…   Ctrl + Enter to run' });
+        const statsRow = h('div', { class: 'statsrow' });
+        const runBtn = h('button', { class: 'btn pri gl', onclick: run }, 'Run');
+        const stopBtn = h('button', { class: 'btn dng', style: 'display:none', onclick: () => S.busy && S.busy.abort() }, 'Stop');
+        const mSel = h('select', { class: 'field' }); mSel.addEventListener('change', () => { S.model = mSel.value; });
+        const pSel = h('select', { class: 'field' });
+        pSel.addEventListener('change', () => {
+          const p = S.presets.find(x => x._id === pSel.value); if (!p) return;
+          loadParams(S.P, p); S.sys = p.system_extra || sysBox.value; sysBox.value = S.sys; if (p.model && S.models.some(m => m.name === p.model)) { S.model = p.model; mSel.value = p.model; }
+          host.replaceChildren(paramPanel(S.P)); toast('Loaded preset “' + p.name + '”');
+        });
+        const host = h('div', { class: 'phost no-scroll' }, paramPanel(S.P));
+        const multi = h('button', { class: 'tog', type: 'button', role: 'switch', 'aria-checked': String(S.multi), title: 'Keep earlier turns as context' });
+        multi.addEventListener('click', () => { S.multi = !S.multi; multi.setAttribute('aria-checked', String(S.multi)); });
+        inp.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); run(); } });
+
+        root.replaceChildren(h('div', { class: 'grid g-main' },
+          h('div', { class: 'col' },
+            h('div', { class: 'card gl' }, h('h2', {}, 'Conversation', h('span', { class: 'sp' }, h('span', { class: 'hint' }, 'multi-turn'), multi,
+              h('button', { class: 'btn sm', onclick: () => { S.chat = []; drawConvo(); showStats(null); } }, 'Clear'),
+              h('button', { class: 'btn sm', onclick: exportModal }, 'Export…'))), out, h('div', { style: 'margin-top:10px' }, statsRow)),
+            h('div', { class: 'card gl' }, h('h2', {}, 'System prompt'), sysBox),
+            h('div', { class: 'card gl' }, h('div', { class: 'row', style: 'align-items:flex-end' }, h('div', { style: 'flex:1' }, inp), h('div', { class: 'col', style: 'gap:8px' }, runBtn, stopBtn)))),
+          h('div', { class: 'card gl' }, h('h2', {}, 'Tuning', h('small', {}, 'tick a row to override')),
+            h('label', { class: 'lbl' }, 'Model'), mSel, h('label', { class: 'lbl', style: 'margin-top:10px' }, 'Preset'), h('div', { class: 'row' }, pSel, h('button', { class: 'btn sm', onclick: savePresetFromPlayground }, 'Save')),
+            h('div', { style: 'margin-top:12px' }, host)),
+          h('datalist', { id: 'kaList' }, ['5m', '30m', '1h', '24h', '-1', '0'].map(v => h('option', { value: v })))));
+        pgRefs = { out, statsRow, runBtn, stopBtn, mSel, pSel, host, sysBox, inp };
+        fillPlaygroundSelects(); drawConvo();
+      }
+      function fillPlaygroundSelects() {
+        if (!pgRefs) return;
+        pgRefs.mSel.replaceChildren(...S.models.map(m => h('option', { value: m.name }, m.name + (m.params ? '  ·  ' + m.params : ''))));
+        if (!S.models.length) pgRefs.mSel.append(h('option', { value: '' }, 'no models found'));
+        pgRefs.mSel.value = S.model;
+        pgRefs.pSel.replaceChildren(h('option', { value: '' }, 'Choose a preset…'), ...S.presets.map(p => h('option', { value: p._id }, p.name + (p.active ? '  ·  in chat' : ''))));
+      }
+      let lastRefs = null;
+      function drawConvo() {
+        const { out } = pgRefs; lastRefs = null;
+        if (!S.chat.length) { out.replaceChildren(h('div', { class: 'empty' }, 'Pick a model, tweak the sliders, send a message.')); return; }
+        out.replaceChildren(...S.chat.map((m, i) => {
+          if (m.role === 'user') return h('div', { class: 'msg user' }, m.content);
+          const think = h('div', { class: 'think', style: m.thinking ? '' : 'display:none' }, m.thinking || '');
+          const body = h('div', {}, m.content || '');
+          const box = h('div', { class: 'msg assistant' + (m.error ? ' err' : '') }, h('div', { class: 'who' }, S.model), think, body, m.error ? h('div', { class: 'err' }, '⚠ ' + m.error) : null);
+          if (i === S.chat.length - 1) lastRefs = { think, body };
+          return box;
+        }));
+        out.scrollTop = out.scrollHeight;
+      }
+      function showStats(st, live) {
+        const r = pgRefs.statsRow;
+        if (!st) { r.replaceChildren(); return; }
+        const cell = (k, v) => h('span', {}, k, h('b', {}, v));
+        r.replaceChildren(h('span', { class: live ? 'live' : '' }, live ? 'streaming…' : 'done'), cell('TTFT', fmtMs(st.ttftMs)), cell('speed', isNum(st.tokensPerSec) ? fmtN(st.tokensPerSec, 1) + ' tok/s' : '—'), cell('prompt', fmtN(st.promptTokens) + ' tok'), cell('reply', fmtN(st.completionTokens) + ' tok'), cell('total', fmtMs(st.totalDurationMs)), cell('load', fmtMs(st.loadMs)), cell('ctx', isNum(st.contextUtilizationPct) ? fmtN(st.contextUtilizationPct, 1) + '%' : '—'));
+      }
+      function setBusy(on) { pgRefs.runBtn.style.display = on ? 'none' : ''; pgRefs.stopBtn.style.display = on ? '' : 'none'; }
+      async function run() {
+        if (S.busy) return;
+        const text = pgRefs.inp.value.trim();
+        if (!text) return;
+        if (!S.model) return toast('Pick a model first');
+        if (!S.multi) S.chat = [];
+        S.chat.push({ role: 'user', content: text });
+        const a = { role: 'assistant', content: '', thinking: '' }; S.chat.push(a);
+        pgRefs.inp.value = ''; drawConvo();
+        const ac = new AbortController(); S.busy = ac; setBusy(true);
+        const t0 = Date.now(); let first = 0;
+        const tick = setInterval(() => { if (first) showStats({ ttftMs: first, promptTokens: null, completionTokens: null }, true); }, 400);
+        try {
+          await stream('/generate', { model: S.model, system: S.sys, messages: S.chat.slice(0, -1).map(m => ({ role: m.role, content: m.content })), ...requestOf(S.P), purpose: 'studio' }, ev => {
+            if (ev.t === 'delta') {
+              if (!first) first = Date.now() - t0;
+              a.content += ev.c || ''; a.thinking += ev.th || '';
+              if (lastRefs) { lastRefs.body.textContent = a.content; if (a.thinking) { lastRefs.think.style.display = ''; lastRefs.think.textContent = a.thinking; } pgRefs.out.scrollTop = pgRefs.out.scrollHeight; }
+            } else if (ev.t === 'error') a.error = ev.error;
+            else if (ev.t === 'done') { a.stats = ev.stats; a.reason = ev.doneReason; }
+          }, ac.signal);
+        } catch (e) { if (e.name !== 'AbortError') a.error = e.message; }
+        clearInterval(tick); S.busy = null; setBusy(false); drawConvo(); showStats(a.stats || null);
+        if (S.view === 'overview' || S.view === 'logs') refreshView();
+      }
+      async function savePresetFromPlayground() {
+        const v = await ask('Save as preset', [{ key: 'name', label: 'Name', placeholder: 'e.g. Calm coach' }, { key: 'description', label: 'Description (optional)' }], 'Save');
+        if (!v || !v.name) return;
+        try {
+          await api('/presets/' + encodeURIComponent(v.name), { method: 'PUT', body: { name: v.name, description: v.description, model: S.model, system_extra: S.sys, system_mode: 'append', ...requestOf(S.P), options: optionsOf(S.P), think: S.P.think === null ? null : S.P.think, format: S.P.format || null, keep_alive: S.P.keep || null } });
+          await loadPresets(); fillPlaygroundSelects(); drawStatus(); toast('Preset saved');
+        } catch (e) { toast(e.message); }
+      }
+      function modelfileText(model, P, sys) {
+        const L = ['FROM ' + (model || '<model>')]; const o = optionsOf(P);
+        for (const [k, v] of Object.entries(o)) { if (k === 'stop') v.forEach(x => L.push('PARAMETER stop ' + JSON.stringify(x))); else L.push('PARAMETER ' + k + ' ' + v); }
+        if (sys && sys.trim()) L.push('SYSTEM """' + sys.trim() + '"""');
+        return L.join('\n');
+      }
+      function exportModal() {
+        const body = { model: S.model, stream: false, messages: [...(S.sys ? [{ role: 'system', content: S.sys }] : []), { role: 'user', content: '<your message>' }], ...requestOf(S.P) };
+        const json = JSON.stringify(body, null, 2);
+        const tabs = { 'Modelfile': modelfileText(S.model, S.P, S.sys) + (S.P.think !== null || S.P.format || S.P.keep ? '\n\n# think, format and keep_alive are request settings, not Modelfile fields' : ''), 'Ollama JSON': json, 'cURL': `curl http://127.0.0.1:11434/api/chat -d '${json.replace(/'/g, "'\\''")}'` };
+        const pre = h('pre', { class: 'code' }); let cur = 'Modelfile';
+        const draw = () => { pre.textContent = tabs[cur]; };
+        const sg = seg(Object.keys(tabs).map(k => [k, k]), () => cur, v => { cur = v; draw(); });
+        draw();
+        openModal([h('h3', {}, 'Export current setup'), sg, pre, h('div', { class: 'acts' }, h('button', { class: 'btn', onclick: closeModal }, 'Close'), h('button', { class: 'btn pri', onclick: () => { (navigator.clipboard ? navigator.clipboard.writeText(tabs[cur]) : Promise.reject()).then(() => toast('Copied'), () => toast('Copy failed, select the text instead')); } }, 'Copy'))]);
+      }
+      function renderPlayground() { if (!pgRefs) buildPlayground(); else fillPlaygroundSelects(); }
+
+      // ───────────────────────── COMPARE / BENCHMARK ─────────────────────────
+      function candidateBody(c) {
+        const C = S.cmp;
+        if (c.preset === '') return { ...requestOf(S.P), system: C.sys, presetId: null };
+        if (c.preset === '__default') return { options: {}, system: C.sys, presetId: null };
+        const p = S.presets.find(x => x._id === c.preset); if (!p) return { options: {}, system: C.sys };
+        const system = p.system_extra ? (p.system_mode === 'replace' ? p.system_extra : [C.sys, p.system_extra].filter(Boolean).join('\n\n')) : C.sys;
+        return { options: p.options || {}, think: typeof p.think === 'boolean' ? p.think : undefined, format: p.format || undefined, keep_alive: p.keep_alive || undefined, system, presetId: p._id };
+      }
+      const candLabel = (c, i) => String.fromCharCode(65 + i) + ' · ' + (c.model || '?') + ' · ' + (c.preset === '' ? 'playground panel' : c.preset === '__default' ? 'model defaults' : (S.presets.find(p => p._id === c.preset) || {}).name || c.preset);
+      async function oneRun(c, runId, signal) {
+        const res = { text: '', thinking: '', stats: null, error: null };
+        try {
+          await stream('/generate', { model: c.model, messages: [{ role: 'user', content: S.cmp.prompt }], ...candidateBody(c), purpose: 'benchmark', runId }, ev => {
+            if (ev.t === 'delta') { res.text += ev.c || ''; res.thinking += ev.th || ''; } else if (ev.t === 'error') res.error = ev.error; else if (ev.t === 'done') res.stats = ev.stats;
+          }, signal);
+        } catch (e) { res.error = e.name === 'AbortError' ? 'stopped' : e.message; }
+        return res;
+      }
+      async function runCompare() {
+        const C = S.cmp; if (C.busy) return;
+        if (!C.prompt.trim()) return toast('Write a prompt first');
+        if (C.cands.some(c => !c.model)) return toast('Pick a model for every candidate');
+        const runId = 'cmp-' + Date.now().toString(36), ac = new AbortController(); C.busy = ac;
+        C.results = C.cands.map(c => ({ c: { ...c }, runs: [] }));
+        renderCompare();
+        outer: for (let r = 0; r < C.runs; r++) for (let i = 0; i < C.cands.length; i++) {
+          if (ac.signal.aborted) break outer;
+          C.note = `run ${r + 1}/${C.runs} · candidate ${String.fromCharCode(65 + i)}`; renderCompareNote();
+          C.results[i].runs.push(await oneRun(C.cands[i], runId, ac.signal)); renderCompareResults();
+        }
+        C.busy = null; C.note = ac.signal.aborted ? 'stopped' : 'finished · saved to Logs as run ' + runId; renderCompare();
+        await loadMetrics();
+      }
+      let cmpNote = null, cmpOut = null;
+      function renderCompareNote() { if (cmpNote) cmpNote.textContent = S.cmp.note; }
+      function renderCompareResults() {
+        if (!cmpOut) return; const C = S.cmp;
+        if (!C.results) { cmpOut.replaceChildren(h('div', { class: 'empty' }, 'Results appear here. Each candidate runs the same prompt; runs are interleaved so cold-load cost is shared fairly.')); return; }
+        const agg = C.results.map(x => { const ok = x.runs.filter(r => !r.error && r.stats); return { n: x.runs.length, ok: ok.length, ttft: mean(ok.map(r => r.stats.ttftMs)), tps: mean(ok.map(r => r.stats.tokensPerSec)), total: mean(ok.map(r => r.stats.totalDurationMs)), ct: mean(ok.map(r => r.stats.completionTokens)), load: mean(ok.map(r => r.stats.loadMs)) }; });
+        const best = (key, low) => { const v = agg.map(a => a[key]).filter(isNum); if (v.length < 2) return null; return low ? Math.min(...v) : Math.max(...v); };
+        const bT = best('ttft', true), bS = best('tps', false), bTot = best('total', true);
+        const td = (v, f, b) => h('td', { class: 'r' + (isNum(v) && v === b ? ' best' : '') }, f(v));
+        const table = h('div', { class: 'panel' }, h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, ['Candidate', 'Runs', 'TTFT', 'Tok/s', 'Total', 'Reply tok', 'Load'].map((t, i) => h('th', { class: i > 0 ? 'r' : '' }, t)))),
+          h('tbody', {}, agg.map((a, i) => h('tr', {}, h('td', {}, candLabel(C.results[i].c, i)), h('td', { class: 'r' }, a.ok + '/' + a.n), td(a.ttft, fmtMs, bT), td(a.tps, v => fmtN(v, 1), bS), td(a.total, fmtMs, bTot), h('td', { class: 'r' }, fmtN(a.ct, 0)), h('td', { class: 'r' }, fmtMs(a.load)))))));
+        const outs = h('div', { class: 'grid g-' + Math.min(3, C.results.length), style: 'margin-top:14px' }, C.results.map((x, i) => {
+          const last = x.runs[x.runs.length - 1];
+          return h('div', { class: 'panel' }, h('div', { class: 'lbl' }, candLabel(x.c, i)), h('div', { style: 'white-space:pre-wrap;font-size:12px;line-height:1.55;max-height:260px;overflow:auto' }, last ? (last.error ? '⚠ ' + last.error : last.text) : '…'));
+        }));
+        cmpOut.replaceChildren(table, outs);
+      }
+      function renderCompare() {
+        const C = S.cmp, root = $('#v-compare');
+        const modelOpts = () => S.models.map(m => h('option', { value: m.name }, m.name));
+        const presetOpts = () => [h('option', { value: '' }, 'Playground panel (current)'), h('option', { value: '__default' }, 'Model defaults'), ...S.presets.map(p => h('option', { value: p._id }, 'Preset: ' + p.name))];
+        const candCards = C.cands.map((c, i) => {
+          const m = h('select', { class: 'field' }, modelOpts()); m.value = c.model; m.addEventListener('change', () => { c.model = m.value; });
+          const p = h('select', { class: 'field' }, presetOpts()); p.value = c.preset; p.addEventListener('change', () => { c.preset = p.value; });
+          return h('div', { class: 'card gl' }, h('h2', {}, 'Candidate ' + String.fromCharCode(65 + i), h('span', { class: 'sp' }, C.cands.length > 2 ? h('button', { class: 'btn sm dng', onclick: () => { C.cands.splice(i, 1); renderCompare(); } }, 'Remove') : null)), h('label', { class: 'lbl' }, 'Model'), m, h('label', { class: 'lbl', style: 'margin-top:10px' }, 'Tuning'), p);
+        });
+        const prompt = h('textarea', { class: 'field', rows: 4, placeholder: 'The prompt every candidate will answer' }); prompt.value = C.prompt; prompt.addEventListener('input', () => { C.prompt = prompt.value; });
+        const sys = h('textarea', { class: 'field', rows: 2, placeholder: 'Shared system prompt (optional)' }); sys.value = C.sys; sys.addEventListener('input', () => { C.sys = sys.value; });
+        const runs = h('input', { class: 'field n', type: 'number', min: 1, max: 10 }); runs.value = C.runs; runs.addEventListener('change', () => { C.runs = clamp(+runs.value || 1, 1, 10); runs.value = C.runs; });
+        cmpNote = h('span', { class: 'hint' }, C.note); cmpOut = h('div', {});
+        root.replaceChildren(
+          h('div', { class: 'grid g-' + Math.min(3, C.cands.length) }, candCards),
+          h('div', { class: 'row', style: 'margin:12px 4px' }, C.cands.length < 3 ? h('button', { class: 'btn', onclick: () => { C.cands.push({ model: S.models[0] ? S.models[0].name : '', preset: '__default' }); renderCompare(); } }, '+ Add candidate') : null,
+            h('span', { class: 'hint' }, 'Compare models, presets, or the same model with different settings.')),
+          h('div', { class: 'card gl' }, h('h2', {}, 'Prompt'), prompt, h('div', { style: 'height:10px' }), sys,
+            h('div', { class: 'row', style: 'margin-top:12px' }, h('span', { class: 'lbl', style: 'margin:0' }, 'Runs each'), runs,
+              C.busy ? h('button', { class: 'btn dng', onclick: () => C.busy.abort() }, 'Stop') : h('button', { class: 'btn pri gl', onclick: runCompare }, 'Run comparison'), cmpNote)),
+          h('div', { class: 'card gl', style: 'margin-top:16px' }, h('h2', {}, 'Results', h('small', {}, 'green = best of the group')), cmpOut));
+        renderCompareResults();
+      }
+
+      // ───────────────────────── TUNING (presets used by the GymCare chat) ─────────────────────────
+      function renderPresets() {
+        const root = $('#v-presets'), E = S.pe; if (!E.P) E.P = newParams();
+        const list = h('div', { class: 'col', style: 'gap:10px' }, S.presets.length ? S.presets.map(p => h('div', { class: 'panel' },
+          h('div', { class: 'row', style: 'justify-content:space-between' }, h('span', { style: 'font-size:13px' }, p.name), p.active ? h('span', { class: 'badge g' }, 'in GymCare chat') : null),
+          h('div', { class: 'hint', style: 'margin:4px 0 8px' }, p.description || '—'),
+          h('div', { style: 'margin-bottom:8px' }, p.model ? h('span', { class: 'badge b' }, p.model) : null, h('span', { class: 'badge' }, Object.keys(p.options || {}).length + ' overrides'), p.system_extra ? h('span', { class: 'badge o' }, 'system ' + p.system_mode) : null, typeof p.think === 'boolean' ? h('span', { class: 'badge y' }, 'think ' + (p.think ? 'on' : 'off')) : null),
+          h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' },
+            h('button', { class: 'btn sm', onclick: () => { E.id = p._id; E.name = p.name; E.description = p.description || ''; E.model = p.model || ''; E.system_extra = p.system_extra || ''; E.system_mode = p.system_mode || 'append'; loadParams(E.P, p); renderPresets(); } }, 'Edit'),
+            h('button', { class: 'btn sm', onclick: () => { loadParams(S.P, p); S.sys = p.system_extra || ''; if (p.model) S.model = p.model; if (pgRefs) { pgRefs.sysBox.value = S.sys; pgRefs.host.replaceChildren(paramPanel(S.P)); fillPlaygroundSelects(); } show('play'); toast('Loaded into Playground'); } }, 'Try in Playground'),
+            p.active ? h('button', { class: 'btn sm', onclick: async () => { await api('/presets/deactivate', { method: 'POST', body: {} }); await loadPresets(); await loadInfo(); renderPresets(); toast('GymCare chat back to app defaults'); } }, 'Deactivate')
+              : h('button', { class: 'btn sm pri', onclick: async () => { await api('/presets/' + encodeURIComponent(p._id) + '/activate', { method: 'POST', body: {} }); await loadPresets(); await loadInfo(); renderPresets(); toast('GymCare chat now uses “' + p.name + '”'); } }, 'Use in GymCare chat'),
+            h('button', { class: 'btn sm dng', onclick: async () => { if (await confirmBox('Delete preset', '“' + p.name + '” will be removed.')) { await api('/presets/' + encodeURIComponent(p._id), { method: 'DELETE' }); await loadPresets(); await loadInfo(); renderPresets(); } } }, 'Delete')))) : h('div', { class: 'empty' }, 'No presets yet. Build one on the right.'));
+        const f = (label, el) => h('div', {}, h('label', { class: 'lbl' }, label), el);
+        const name = h('input', { class: 'field', placeholder: 'e.g. Calm coach' }); name.value = E.name; name.addEventListener('input', () => { E.name = name.value; });
+        const desc = h('input', { class: 'field', placeholder: 'What is this for?' }); desc.value = E.description; desc.addEventListener('input', () => { E.description = desc.value; });
+        const mod = h('select', { class: 'field' }, h('option', { value: '' }, 'Any (do not force a model)'), S.models.map(m => h('option', { value: m.name }, m.name))); mod.value = E.model; mod.addEventListener('change', () => { E.model = mod.value; });
+        const sys = h('textarea', { class: 'field', rows: 5, placeholder: 'Extra instructions for the coach, e.g. "Answer in at most 80 words. Always end with one action for today."' }); sys.value = E.system_extra; sys.addEventListener('input', () => { E.system_extra = sys.value; });
+        const mode = seg([['append', 'add to coach prompt'], ['replace', 'replace coach prompt']], () => E.system_mode, v => { E.system_mode = v; });
+        const save = h('button', {
+          class: 'btn pri gl', onclick: async () => {
+            if (!E.name.trim()) return toast('Give the preset a name');
+            try {
+              await api('/presets/' + encodeURIComponent(E.id || E.name), { method: 'PUT', body: { name: E.name, description: E.description, model: E.model || null, system_extra: E.system_extra, system_mode: E.system_mode, options: optionsOf(E.P), think: E.P.think, format: E.P.format || null, keep_alive: E.P.keep || null } });
+              await loadPresets(); await loadInfo(); toast('Preset saved'); E.id = ''; renderPresets();
+            } catch (e) { toast(e.message); }
+          }
+        }, E.id ? 'Update preset' : 'Save preset');
+        root.replaceChildren(h('div', { class: 'grid g-main', style: 'grid-template-columns:minmax(0,1fr) minmax(0,1.15fr)' },
+          h('div', { class: 'card gl' }, h('h2', {}, 'Saved presets', h('small', {}, 'one can drive the GymCare chat')), list,
+            h('div', { class: 'hint', style: 'margin-top:12px' }, 'The active preset is merged into every GymCare chat request: its options override the app defaults, its text is added to the coach prompt. Scoring and tips are not changed.')),
+          h('div', { class: 'card gl' }, h('h2', {}, E.id ? 'Editing “' + E.name + '”' : 'New preset', h('span', { class: 'sp' }, E.id ? h('button', { class: 'btn sm', onclick: () => { Object.assign(E, { id: '', name: '', description: '', model: '', system_extra: '', system_mode: 'append', P: newParams() }); renderPresets(); } }, 'New') : null)),
+            h('div', { class: 'col', style: 'gap:10px' }, f('Name', name), f('Description', desc), f('Preferred model', mod), f('Coach instructions', sys), mode, h('div', {}, paramPanel(E.P)), save))),
+          h('datalist', { id: 'kaList2' }));
+      }
+
+      // ───────────────────────── MODELS ─────────────────────────
+      function pullCard() {
+        const inp = h('input', { class: 'field', placeholder: 'model to download, e.g. gemma3:4b' });
+        const bar = h('div', { class: 'meter', style: 'display:none;margin-top:10px' }, h('i', { style: 'width:0%' })), msg = h('div', { class: 'hint', style: 'margin-top:6px' });
+        const go = h('button', {
+          class: 'btn pri', onclick: async () => {
+            const m = inp.value.trim(); if (!m) return; go.disabled = true; bar.style.display = '';
+            try { await stream('/pull', { model: m }, ev => { if (ev.error) throw new Error(ev.error); msg.textContent = ev.status || ''; if (ev.total) bar.firstChild.style.width = (ev.completed / ev.total * 100).toFixed(1) + '%'; }); toast('Downloaded ' + m); await loadModels(); renderModels(); } catch (e) { msg.textContent = '⚠ ' + e.message; } go.disabled = false;
+          }
+        }, 'Download');
+        return h('div', { class: 'card gl' }, h('h2', {}, 'Download a model', h('small', {}, 'ollama pull')), h('div', { class: 'row' }, inp, go), bar, msg);
+      }
+      function createCard() {
+        const name = h('input', { class: 'field', placeholder: 'new model name, e.g. gymcoach:latest' });
+        const base = h('select', { class: 'field' }, S.models.map(m => h('option', { value: m.name }, m.name)));
+        const sys = h('textarea', { class: 'field', rows: 4, placeholder: 'Baked-in system prompt for the new model (optional)' });
+        const useP = h('button', { class: 'tog', type: 'button', role: 'switch', 'aria-checked': 'true' }); useP.addEventListener('click', () => useP.setAttribute('aria-checked', String(useP.getAttribute('aria-checked') !== 'true')));
+        const msg = h('div', { class: 'hint', style: 'margin-top:6px' });
+        const go = h('button', {
+          class: 'btn pri', onclick: async () => {
+            if (!name.value.trim() || !base.value) return toast('Name and base model required'); go.disabled = true; msg.textContent = 'creating…';
+            try { await stream('/create', { name: name.value.trim(), from: base.value, system: sys.value, parameters: useP.getAttribute('aria-checked') === 'true' ? optionsOf(S.P) : {} }, ev => { if (ev.error) throw new Error(ev.error); msg.textContent = ev.status || ''; }); toast('Created ' + name.value.trim()); await loadModels(); renderModels(); } catch (e) { msg.textContent = '⚠ ' + e.message; } go.disabled = false;
+          }
+        }, 'Create variant');
+        return h('div', { class: 'card gl' }, h('h2', {}, 'Bake a tuned variant', h('small', {}, 'ollama create')), h('div', { class: 'col', style: 'gap:10px' }, name, base, sys,
+          h('div', { class: 'row' }, useP, h('span', { class: 'hint' }, 'use the Playground panel’s overrides (' + overrides(S.P) + ') as PARAMETER lines'), h('span', { style: 'margin-left:auto' }, go)), msg));
+      }
+      async function modelDetails(name) {
+        try {
+          const d = await api('/models/show?name=' + encodeURIComponent(name));
+          openModal([h('h3', {}, name), h('div', {}, (d.caps || []).map(c => h('span', { class: 'badge g' }, c)), d.details && d.details.family ? h('span', { class: 'badge' }, d.details.family) : null),
+          h('label', { class: 'lbl' }, 'Modelfile'), h('pre', { class: 'code' }, d.modelfile || '—'), h('label', { class: 'lbl' }, 'Default parameters'), h('pre', { class: 'code' }, d.parameters || 'none set'),
+          h('div', { class: 'acts' }, h('button', { class: 'btn', onclick: closeModal }, 'Close'))]);
+        } catch (e) { toast(e.message); }
+      }
+      function renderModels() {
+        const root = $('#v-models'), ps = (S.ps && S.ps.models || []).map(m => m.name);
+        const table = h('div', { class: 'panel scrollx' }, S.models.length ? h('table', { class: 'tbl' },
+          h('thead', {}, h('tr', {}, ['Model', 'Size', 'Params', 'Quant', 'Context', 'Abilities', ''].map((t, i) => h('th', { class: i === 1 || i === 4 ? 'r' : '' }, t)))),
+          h('tbody', {}, S.models.map(m => h('tr', {}, h('td', {}, m.name, ps.includes(m.name) ? h('span', { class: 'badge g', style: 'margin-left:8px' }, 'loaded') : null), h('td', { class: 'r' }, fmtBytes(m.size)), h('td', {}, m.params), h('td', {}, m.quant), h('td', { class: 'r' }, m.ctx ? fmtN(m.ctx / 1024, 0) + 'k' : '—'),
+            h('td', {}, (m.caps || []).map(c => h('span', { class: 'badge' }, c))),
+            h('td', { class: 'r' }, h('span', { class: 'row', style: 'justify-content:flex-end;gap:6px' },
+              h('button', { class: 'btn sm', onclick: () => modelDetails(m.name) }, 'Details'),
+              h('button', { class: 'btn sm', onclick: async () => { const v = await ask('Copy model', [{ key: 'to', label: 'New name', value: m.name.split(':')[0] + '-copy' }], 'Copy'); if (v && v.to) { try { await api('/copy', { method: 'POST', body: { source: m.name, destination: v.to } }); await loadModels(); renderModels(); toast('Copied'); } catch (e) { toast(e.message); } } } }, 'Copy'),
+              h('button', { class: 'btn sm', onclick: async () => { try { await api('/unload', { method: 'POST', body: { model: m.name } }); await loadPs(); renderModels(); toast('Unloaded'); } catch (e) { toast(e.message); } } }, 'Unload'),
+              h('button', { class: 'btn sm dng', onclick: async () => { if (await confirmBox('Delete model', m.name + ' will be removed from disk (' + fmtBytes(m.size) + ').')) { try { await api('/delete', { method: 'POST', body: { model: m.name } }); await loadModels(); renderModels(); toast('Deleted'); } catch (e) { toast(e.message); } } } }, 'Delete'))))))) : h('div', { class: 'empty' }, 'No models found. Is Ollama running?'));
+        root.replaceChildren(h('div', { class: 'card gl' }, h('h2', {}, 'Installed models', h('small', {}, S.models.length + ' · ' + fmtBytes(sum(S.models.map(m => m.size))) + ' on disk'), h('span', { class: 'sp' }, h('button', { class: 'btn sm', onclick: async () => { await Promise.all([loadModels(), loadPs()]); renderModels(); } }, 'Refresh'))), table),
+          h('div', { class: 'grid g-2', style: 'margin-top:16px' }, pullCard(), createCard()));
+      }
+
+      // ───────────────────────── LOGS ─────────────────────────
+      function download(name, text, type) { const a = h('a', { href: URL.createObjectURL(new Blob([text], { type })), download: name }); document.body.append(a); a.click(); a.remove(); }
+      function renderLogs() {
+        const root = $('#v-logs'), rows = filtered(), shown = rows.slice(0, 300);
+        const st = seg([['', 'all'], ['ok', 'ok'], ['bad', 'failed']], () => S.fStatus, v => { S.fStatus = v; renderLogs(); });
+        const cols = ['at', 'model', 'purpose', 'success', 'promptTokens', 'completionTokens', 'ttftMs', 'tokensPerSec', 'totalDurationMs', 'loadMs', 'contextUtilizationPct', 'numCtx', 'temperature', 'presetId', 'runId', 'error'];
+        const csv = () => [cols.join(','), ...rows.map(r => cols.map(c => { const v = r[c]; return v == null ? '' : /[",\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : v; }).join(','))].join('\n');
+        const tbl = h('div', { class: 'panel scrollx', style: 'max-height:460px' }, shown.length ? h('table', { class: 'tbl' },
+          h('thead', {}, h('tr', {}, ['Time', 'Model', 'Purpose', 'Prompt', 'Reply', 'TTFT', 'Tok/s', 'Total', 'Load', 'Ctx %', 'Preset / run'].map((t, i) => h('th', { class: i > 2 && i < 10 ? 'r' : '' }, t)))),
+          h('tbody', {}, shown.map(r => h('tr', { class: r.success ? '' : 'err', title: r.error || '' }, h('td', {}, when(r.at)), h('td', {}, r.model), h('td', {}, r.purpose + (r.success ? '' : ' ✗')), h('td', { class: 'r' }, fmtN(r.promptTokens)), h('td', { class: 'r' }, fmtN(r.completionTokens)), h('td', { class: 'r' }, fmtMs(r.ttftMs)), h('td', { class: 'r' }, fmtN(r.tokensPerSec, 1)), h('td', { class: 'r' }, fmtMs(r.totalDurationMs)), h('td', { class: 'r' }, fmtMs(r.loadMs)), h('td', { class: 'r' }, fmtN(r.contextUtilizationPct, 1)), h('td', {}, r.presetId || r.runId || ''))))) : h('div', { class: 'empty' }, 'No calls match.'));
+        const gs = S.guards.slice(0, 100);
+        const gt = h('div', { class: 'panel scrollx', style: 'max-height:260px' }, gs.length ? h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, ['Time', 'Verdict', 'Jailbreak', 'Medical', 'Adherence', 'Findings'].map((t, i) => h('th', { class: i > 1 ? 'r' : '' }, t)))),
+          h('tbody', {}, gs.map(g => h('tr', { class: g.verdict === 'PASSED' ? '' : 'err' }, h('td', {}, when(g.at)), h('td', {}, g.verdict), h('td', { class: 'r' }, fmtN(g.jailbreakRisk)), h('td', { class: 'r' }, fmtN(g.medicalSafetyScore)), h('td', { class: 'r' }, fmtN(g.biometricAdherenceScore)), h('td', { class: 'r' }, fmtN(g.findingsCount)))))) : h('div', { class: 'empty' }, 'No guardrail events.'));
+        const i = S.info;
+        root.replaceChildren(toolbarMetrics(renderLogs),
+          h('div', { class: 'card gl' }, h('h2', {}, 'Model calls', h('small', {}, rows.length + ' rows' + (rows.length > 300 ? ' · showing 300' : '') + ' · numbers only, no text stored'), h('span', { class: 'sp' }, st,
+            h('button', { class: 'btn sm', onclick: () => download('gymcare-llm-calls.csv', csv(), 'text/csv') }, 'CSV'),
+            h('button', { class: 'btn sm', onclick: () => download('gymcare-llm-calls.json', JSON.stringify(rows, null, 2), 'application/json') }, 'JSON'))), tbl),
+          h('div', { class: 'card gl', style: 'margin-top:16px' }, h('h2', {}, 'Guardrail events', h('small', {}, S.guards.length + ' in range')), gt),
+          h('div', { class: 'card gl', style: 'margin-top:16px' }, h('h2', {}, 'Storage', h('small', {}, i ? i.metricsDb + ' · kept ' + i.ttlDays + ' days' : '')),
+            h('div', { class: 'row', style: 'gap:22px;flex-wrap:wrap;font-size:12px' }, i ? Object.entries(i.counts).map(([k, v]) => h('span', {}, k + ' ', h('b', { style: 'font-weight:400' }, fmtN(v)))) : null,
+              h('span', { style: 'margin-left:auto', class: 'row' },
+                h('button', { class: 'btn sm', onclick: async () => { if (await confirmBox('Purge old metrics', 'Delete every call and guardrail row older than 30 days?', 'Purge')) { const r = await api('/purge', { method: 'POST', body: { olderThanDays: 30 } }); toast('Deleted ' + (r.deleted.llm_calls + r.deleted.guardrail_events) + ' rows'); await Promise.all([loadMetrics(), loadInfo()]); renderLogs(); } } }, 'Purge > 30 days'),
+                h('button', { class: 'btn sm dng', onclick: async () => { if (await confirmBox('Clear all metrics', 'Delete ALL stored model metrics? Presets are kept.', 'Clear all')) { await api('/purge', { method: 'POST', body: { olderThanDays: 0 } }); await Promise.all([loadMetrics(), loadInfo()]); renderLogs(); toast('Metrics cleared'); } } }, 'Clear all')))));
+      }
+
+      // ───────────────────────── toggle wheel (replaces the old tab buttons) ─────────────────────────
+      const W_ROW = 34, tg = $('#toggle'), wh = $('#tgWheel');
+      let wEls = [], wMute = true, wTimer = 0, wLast = 0, wRaf = 0;
+      const wIdx = () => Math.max(0, Math.min(TABS.length - 1, Math.round(wh.scrollTop / W_ROW)));
+      const wGo = i => wh.scrollTo({ top: Math.max(0, Math.min(TABS.length - 1, i)) * W_ROW, behavior: 'smooth' });
+      function wPaint() {
+        const p = wh.scrollTop / W_ROW, near = Math.round(p);
+        wEls.forEach((e, i) => {
+          const d = i - p, a = Math.min(Math.abs(d), 2.4);
+          e.style.opacity = Math.max(.12, 1 - a * .42).toFixed(2);
+          e.style.transform = `perspective(150px) rotateX(${(-d * 34).toFixed(1)}deg) scale(${Math.max(.42, 1 - a * .27).toFixed(3)})`;
+          e.classList.toggle('sel', i === near);
+        });
+        // knob brightens stage by stage, like the app's #393939 -> #7b7b7b -> #bdbdbd
+        const c = Math.round(57 + 132 * Math.max(0, Math.min(1, p / (TABS.length - 1))));
+        tg.style.setProperty('--kc', `rgb(${c},${c},${c})`);
+        tg.style.setProperty('--kfg', c > 110 ? '#111' : '#fff');
+      }
+      function wBuild() {
+        const l = h('div', { class: 'wl' }, ...TABS.map(([v, t], i) => h('div', { class: 'wi', 'data-i': i }, t)));
+        wh.replaceChildren(l); wEls = [...l.children];
+        wh.setAttribute('aria-valuemin', 0); wh.setAttribute('aria-valuemax', TABS.length - 1);
+        wPaint();
+        requestAnimationFrame(() => requestAnimationFrame(() => { wMute = false; }));
+      }
+      function wSync(v) {
+        const i = TABS.findIndex(t => t[0] === v); if (i < 0) return;
+        wh.setAttribute('aria-valuenow', i); wh.setAttribute('aria-valuetext', TABS[i][1]);
+        if (wIdx() === i && Math.abs(wh.scrollTop - i * W_ROW) < 1) { wLast = i; return; }
+        wMute = true; wLast = i;
+        wh.style.scrollSnapType = 'none'; wh.scrollTop = i * W_ROW; wh.style.scrollSnapType = '';
+        wPaint();
+        requestAnimationFrame(() => requestAnimationFrame(() => { wMute = false; }));
+      }
+      wh.addEventListener('scroll', () => {
+        if (wRaf) return;
+        wRaf = requestAnimationFrame(() => {
+          wRaf = 0; wPaint(); if (wMute) return;
+          const i = wIdx(); if (i === wLast) return; wLast = i;
+          wh.setAttribute('aria-valuenow', i); wh.setAttribute('aria-valuetext', TABS[i][1]);
+          clearTimeout(wTimer); wTimer = setTimeout(() => { if (TABS[i][0] !== S.view) show(TABS[i][0]); }, 140);
+        });
+      }, { passive: true });
+      // mouse drag with a little inertia (touch already scrolls natively)
+      let wDg = null;
+      wh.addEventListener('pointerdown', e => {
+        if (e.pointerType !== 'mouse' || e.button !== 0) return;
+        wDg = { y: e.clientY, st: wh.scrollTop, moved: false, v: 0, ly: e.clientY, lt: performance.now(), target: e.target };
+        wh.setPointerCapture(e.pointerId); wh.style.scrollSnapType = 'none';
+      });
+      wh.addEventListener('pointermove', e => {
+        if (!wDg) return;
+        const dy = e.clientY - wDg.y; if (Math.abs(dy) > 4) wDg.moved = true;
+        if (!wDg.moved) return;
+        wh.scrollTop = wDg.st - dy;
+        const t = performance.now(); wDg.v = (wDg.ly - e.clientY) / Math.max(1, t - wDg.lt); wDg.ly = e.clientY; wDg.lt = t;
+      });
+      const wUp = () => {
+        if (!wDg) return; const d = wDg; wDg = null; wh.style.scrollSnapType = '';
+        if (d.moved) wGo(Math.round((wh.scrollTop + d.v * 220) / W_ROW));
+        else { const it = d.target.closest && d.target.closest('.wi'); wGo(it ? +it.dataset.i : wIdx()); }
+      };
+      wh.addEventListener('pointerup', wUp); wh.addEventListener('pointercancel', wUp);
+      wh.addEventListener('keydown', e => {
+        const step = { ArrowUp: -1, ArrowDown: 1, PageUp: -2, PageDown: 2, Home: -1e9, End: 1e9 }[e.key];
+        if (step === undefined) return; e.preventDefault(); wGo(wIdx() + step);
+      });
+      // side tab: tucks the toggle in and pops it back out
+      $('#tgTab').addEventListener('click', () => {
+        const o = $('#shell').classList.toggle('tg-open'); $('#tgTab').setAttribute('aria-expanded', String(o));
+      });
+
+      // ───────────────────────── navigation + glow ─────────────────────────
+      const RENDER = { overview: renderOverview, play: renderPlayground, compare: renderCompare, presets: renderPresets, models: renderModels, logs: renderLogs };
+      function refreshView() { try { RENDER[S.view](); } catch (e) { console.error(e); toast('Render error: ' + e.message); } }
+      async function show(v) {
+        S.view = v;
+        $$('.view').forEach(el => el.classList.toggle('on', el.id === 'v-' + v));
+        wSync(v);
+        if (v === 'overview' || v === 'logs') { await Promise.all([loadMetrics(), loadPs()]); }
+        if (v === 'models') await Promise.all([loadModels(), loadPs()]);
+        if (v === 'presets' || v === 'play' || v === 'compare') await loadPresets();
+        if (v === 'play' && pgRefs) { pgRefs.mSel.replaceChildren(); }
+        if (S.view === v) refreshView();
+      }
+      let glowRaf = 0, lastEvt = null;
+      function applyGlow() {
+        glowRaf = 0; if (!lastEvt) return; const e = lastEvt, reach = Math.min(innerWidth, innerHeight) * .45;
+        $$('.gl, .meter i').forEach(el => {
+          if (!el.offsetParent) return;
+          const r = el.getBoundingClientRect(); if (r.bottom < 0 || r.top > innerHeight) return;
+          const dx = Math.max(r.left - e.clientX, 0, e.clientX - r.right), dy = Math.max(r.top - e.clientY, 0, e.clientY - r.bottom), t = Math.max(0, 1 - Math.hypot(dx, dy) / reach);
+          el.style.setProperty('--mx', ((e.clientX - r.left) / r.width * 100) + '%'); el.style.setProperty('--my', ((e.clientY - r.top) / r.height * 100) + '%'); el.style.setProperty('--o', (.12 + .5 * t * t).toFixed(3));
+        });
+      }
+      document.addEventListener('pointermove', e => { lastEvt = e; if (!glowRaf) glowRaf = requestAnimationFrame(applyGlow); });
+      document.addEventListener('pointerleave', () => { lastEvt = null; $$('.gl').forEach(el => el.style.removeProperty('--o')); });
+
+      // ───────────────────────── boot ─────────────────────────
+      (async function boot() {
+        let ipc = null; try { ipc = window.require && window.require('electron').ipcRenderer; } catch { }
+        document.documentElement.classList.add(ipc ? 'app' : 'web');
+        if (ipc) { ipc.on('studio-max', (_, m) => document.documentElement.classList.toggle('max', !!m)); $('#bMin').onclick = () => ipc.send('studio-win', 'min'); $('#bMax').onclick = () => ipc.send('studio-win', 'max'); $('#bClose').onclick = () => ipc.send('studio-win', 'close'); }
+        wBuild();
+        try { S.spec = (await api('/spec')).options; } catch (e) { toast('Cannot reach the studio API: ' + e.message); }
+        S.P = newParams(); S.pe.P = newParams();
+        await Promise.all([loadInfo(), loadModels(), loadPresets()]);
+        drawStatus();
+        await show('overview');
+        setInterval(async () => { if (!S.live || document.hidden || S.busy || S.cmp.busy) return; if (S.view === 'overview' || S.view === 'logs') { await loadMetrics(); if (S.view === 'overview') await loadPs(); refreshView(); } }, 15000);
+      })();
+    })();
+  </script>
+</body>
+
+</html>
