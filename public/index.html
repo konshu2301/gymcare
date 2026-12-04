@@ -796,3 +796,801 @@
     }
 
     /* Staggered micro-delays for Slide 1 boxes during window opening.
+       Base delay 0.50s matches the UI bloom start, then each box staggers by ~30ms */
+    #stage.bezel-opening #ui1 #title {
+      animation-delay: 0.50s;
+    }
+
+    #stage.bezel-opening #ui1 #ptab {
+      animation-delay: 0.53s;
+    }
+
+    #stage.bezel-opening #ui1 .unit {
+      animation-delay: 0.66s;
+    }
+
+    /* Staggered micro-delays for Slide 3 boxes during window opening */
+    #stage.bezel-opening #ui3 #title3 {
+      animation-delay: 0.50s;
+    }
+
+    #stage.bezel-opening #ui3 #prompt {
+      animation-delay: 0.61s;
+    }
+
+    #stage.bezel-opening #ui3 #endBtn {
+      animation-delay: 0.64s;
+    }
+
+    /* Staggered micro-delays for slide transitions */
+    #ui1.slide-bloom #title {
+      animation-delay: 0.02s;
+    }
+
+    #ui1.slide-bloom #ptab {
+      animation-delay: 0.04s;
+    }
+
+    #ui1.slide-bloom .unit {
+      animation-delay: 0.15s;
+    }
+
+    #ui3.slide-bloom #title3 {
+      animation-delay: 0.02s;
+    }
+
+    #ui3.slide-bloom #prompt {
+      animation-delay: 0.12s;
+    }
+
+    #ui3.slide-bloom #endBtn {
+      animation-delay: 0.15s;
+    }
+
+    /* stagger by --n (set per box in the markup) */
+    #stage.bezel-opening #ui1 .sq {
+      animation-delay: calc(.55s + var(--n, 0) * .03s);
+    }
+
+    #stage.bezel-opening #ui1 .wide {
+      animation-delay: calc(.57s + var(--n, 0) * .05s);
+    }
+
+    #stage.bezel-opening #ui3 .nbox {
+      animation-delay: calc(.54s + var(--n, 0) * .04s);
+    }
+
+    #ui1.slide-bloom .sq {
+      animation-delay: calc(.05s + var(--n, 0) * .03s);
+    }
+
+    #ui1.slide-bloom .wide {
+      animation-delay: calc(.09s + var(--n, 0) * .04s);
+    }
+
+    #ui3.slide-bloom .nbox {
+      animation-delay: calc(.05s + var(--n, 0) * .04s);
+    }
+
+    /* ---------- Window Closing Reverse Bezel Sequence ---------- */
+    /* UI collapses instantly, then innermost ring collapses first, outermost white last */
+    #stage.bezel-closing #bezel rect {
+      transform-box: view-box;
+      transform-origin: 1318px 861px;
+      will-change: transform, opacity;
+    }
+
+    /* Screen interior (rect 5) collapses to centre first */
+    #stage.bezel-closing #bezel rect:nth-child(5) {
+      animation: bezelCollapse 0.22s cubic-bezier(0.55, 0, 1, 0.45) 0.00s both;
+    }
+
+    /* Rect 4 collapses */
+    #stage.bezel-closing #bezel rect:nth-child(4) {
+      animation: bezelCollapse 0.22s cubic-bezier(0.55, 0, 1, 0.45) 0.06s both;
+    }
+
+    /* Rect 3 collapses */
+    #stage.bezel-closing #bezel rect:nth-child(3) {
+      animation: bezelCollapse 0.22s cubic-bezier(0.55, 0, 1, 0.45) 0.12s both;
+    }
+
+    /* Rect 2 collapses */
+    #stage.bezel-closing #bezel rect:nth-child(2) {
+      animation: bezelCollapse 0.22s cubic-bezier(0.55, 0, 1, 0.45) 0.18s both;
+    }
+
+    /* Rect 1 (White outermost bezel) collapses last with bright white flash */
+    #stage.bezel-closing #bezel rect:nth-child(1) {
+      animation: bezelCollapseWhite 0.26s cubic-bezier(0.55, 0, 1, 0.45) 0.22s both;
+    }
+
+    /* Persistent UI elements & controls pull inward and fade */
+    #stage.bezel-closing #ui1,
+    #stage.bezel-closing #ui2,
+    #stage.bezel-closing #ui3,
+    #stage.bezel-closing #toggle,
+    #stage.bezel-closing #clock,
+    #stage.bezel-closing #winControls {
+      animation: uiCollapseOut 0.16s cubic-bezier(0.4, 0, 0.2, 1) 0.00s both;
+      pointer-events: none;
+    }
+
+    /* Element boxes collapse on Close */
+    #stage.bezel-closing #ui1 .sq,
+    #stage.bezel-closing #ui1 .wide,
+    #stage.bezel-closing #ui1 #title,
+    #stage.bezel-closing #ui1 #ptab,
+    #stage.bezel-closing #ui1 .unit,
+    #stage.bezel-closing #ui3 .nbox,
+    #stage.bezel-closing #ui3 #prompt,
+    #stage.bezel-closing #ui3 #title3,
+    #stage.bezel-closing #ui3 #endBtn {
+      transform-origin: center;
+      will-change: transform, opacity;
+      animation: boxCollapseOut 0.18s cubic-bezier(0.4, 0, 0.2, 1) both;
+      pointer-events: none;
+    }
+
+    #stage.bezel-closing #ui1 #title {
+      animation-delay: 0.01s;
+    }
+
+    #stage.bezel-closing #ui1 #ptab {
+      animation-delay: 0.03s;
+    }
+
+    #stage.bezel-closing #ui1 .unit {
+      animation-delay: 0.05s;
+    }
+
+    #stage.bezel-closing #ui3 #title3 {
+      animation-delay: 0.01s;
+    }
+
+    #stage.bezel-closing #ui3 #prompt {
+      animation-delay: 0.05s;
+    }
+
+    #stage.bezel-closing #ui3 #endBtn {
+      animation-delay: 0.03s;
+    }
+
+    /* Save Dialog Bezel Bloom on Open */
+    #saveDlg.open .sdBox {
+      transform-origin: center;
+      will-change: transform, opacity;
+      animation: sdBoxBloom 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+    }
+
+    #saveDlg.open .sdIn {
+      transform-origin: center;
+      will-change: transform, opacity;
+      animation: sdInBloom 0.32s cubic-bezier(0.16, 1, 0.3, 1) 0.04s both;
+    }
+
+    /* Save Dialog Bezel Collapse on Close */
+    #saveDlg.closing {
+      opacity: 0 !important;
+      visibility: visible !important;
+      transition: opacity 0.24s ease;
+      pointer-events: none;
+    }
+
+    #saveDlg.closing .sdBox {
+      transform-origin: center;
+      animation: sdBoxCollapse 0.24s cubic-bezier(0.4, 0, 0.2, 1) both;
+      pointer-events: none;
+    }
+
+    #saveDlg.closing .sdIn {
+      transform-origin: center;
+      animation: sdInCollapse 0.18s cubic-bezier(0.4, 0, 0.2, 1) both;
+    }
+
+    /* Save Dialog closing when Stage is closing */
+    #stage.bezel-closing #saveDlg {
+      opacity: 0 !important;
+      transition: opacity 0.22s ease;
+      pointer-events: none;
+    }
+
+    #stage.bezel-closing #saveDlg .sdBox {
+      transform-origin: center;
+      animation: sdBoxCollapse 0.22s cubic-bezier(0.4, 0, 0.2, 1) both;
+    }
+
+    #stage.bezel-closing #saveDlg .sdIn {
+      transform-origin: center;
+      animation: sdInCollapse 0.18s cubic-bezier(0.4, 0, 0.2, 1) both;
+    }
+
+    #stage.bezel-closing #ui1 .sq {
+      animation-delay: calc(var(--n, 0) * .02s);
+    }
+
+    #stage.bezel-closing #ui1 .wide {
+      animation-delay: calc(.03s + var(--n, 0) * .02s);
+    }
+
+    #stage.bezel-closing #ui3 .nbox {
+      animation-delay: calc(.02s + var(--n, 0) * .02s);
+    }
+
+    /* Title pill: no boundary colour; soft gradient backlight + one thin shine line that orbits very slowly */
+    #title,
+    #title2,
+    #title3 {
+      width: 204px;
+      height: 61px;
+      border-radius: 31px;
+      background: none;
+      padding: 1px;
+      isolation: isolate;
+    }
+
+    #title,
+    #title2 {
+      left: 431px;
+      top: 127px;
+    }
+
+    /* thin ring (1.5px) with a short bright arc that travels around it */
+    #title::before,
+    #title2::before,
+    #title3::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      padding: 1px;
+      background:
+        radial-gradient(circle 74px at var(--lx, -200px) var(--ly, -200px), rgba(255, 255, 255, var(--la, .95)) 0%, rgba(255, 255, 255, 0) 100%),
+        linear-gradient(rgba(255, 255, 255, .09), rgba(255, 255, 255, .09));
+      -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+      -webkit-mask-composite: xor;
+      mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+      pointer-events: none;
+    }
+
+    /* low gradient glow behind the pill (same backlight recipe as the other boxes, kept faint) */
+    #title::after,
+    #title2::after,
+    #title3::after {
+      content: "";
+      position: absolute;
+      inset: -8px;
+      z-index: -1;
+      border-radius: 39px;
+      background: radial-gradient(circle 110px at var(--mx, 50%) var(--my, 50%), #fff 0%, rgba(255, 255, 255, .6) 35%, rgba(255, 255, 255, 0) 78%);
+      filter: blur(13px);
+      opacity: var(--o, .28);
+      pointer-events: none;
+    }
+
+    #title div,
+    #title2 div,
+    #title3 div {
+      width: 100%;
+      height: 100%;
+      border-radius: 29.5px;
+      background:
+        radial-gradient(circle 80px at calc(var(--mx, 50%) - 8px) calc(var(--my, 50%) - 8px), rgba(255, 255, 255, .055), rgba(255, 255, 255, 0) 100%),
+        radial-gradient(ellipse 70% 120% at 50% 0%, rgba(255, 255, 255, .06), rgba(255, 255, 255, 0) 70%),
+        #080808;
+      border: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 300;
+      font-size: 28px;
+      line-height: 1;
+    }
+
+    /* Labels */
+    .label {
+      transform: translate(-50%, -50%);
+      white-space: nowrap;
+      text-align: center;
+      line-height: 1;
+      font-weight: 300;
+    }
+
+    .big {
+      font-size: 25px;
+    }
+
+    .small {
+      font-size: 17px;
+    }
+
+    /* Field shells: SVG art underneath, real input on top */
+    .sq {
+      width: 86px;
+      height: 86px;
+    }
+
+    .wide {
+      width: 230px;
+      height: 98px;
+    }
+
+    .sq svg,
+    .wide svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+
+    .field {
+      position: absolute;
+      background: transparent;
+      border: 0;
+      outline: none;
+      color: #fff;
+      font-family: inherit;
+      resize: none;
+      -moz-appearance: textfield;
+      appearance: none;
+    }
+
+    .field::-webkit-outer-spin-button,
+    .field::-webkit-inner-spin-button {
+      -webkit-appearance: none;
+      margin: 0;
+    }
+
+    /* click area == the visible rounded shell (rx 88/233 of 86px = 32px), not the square bounding box */
+    .sq {
+      border-radius: 32px;
+    }
+
+    .wide {
+      border-radius: 33px;
+    }
+
+    .sq .field {
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      border-radius: 32px;
+      cursor: text;
+      text-align: center;
+      font-size: 15px;
+      line-height: 86px;
+      padding: 0 10px;
+    }
+
+    .wide .field {
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      border-radius: 33px;
+      cursor: text;
+      padding: 12px 30px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      font-size: 12.5px;
+      line-height: 1.35;
+      overflow-y: auto;
+      word-break: break-word;
+    }
+
+    .sq:focus-within svg rect:last-child {
+      fill-opacity: 0.8;
+    }
+
+    /* Toggle (Group_25.svg, 212x498) */
+    #toggle {
+      left: 860px;
+      top: 249.1px;
+      width: 78.7px;
+      height: 184.8px;
+      background: none;
+      border: 0;
+      cursor: pointer;
+      padding: 0;
+      z-index: 10;
+      transition: opacity .35s ease;
+    }
+
+    #toggle svg {
+      width: 100%;
+      height: 100%;
+    }
+
+    #toggle {
+      touch-action: none;
+      --stage: 0;
+    }
+
+    #toggle .knob {
+      transform: translateY(calc(var(--stage) * 135px));
+      transition: transform .25s ease, fill .25s ease;
+      fill: #393939;
+    }
+
+    #toggle[aria-valuenow="1"] .knob {
+      fill: #7b7b7b;
+    }
+
+    #toggle[aria-valuenow="2"] .knob {
+      fill: #bdbdbd;
+    }
+
+    /* stage icon riding on the knob: fingerprint / clock / gemini star */
+    #toggle .kicon {
+      transform: translateY(calc(var(--stage) * 135px));
+      transition: transform .25s ease, color .25s ease;
+      color: #fff;
+      pointer-events: none;
+    }
+
+    #toggle[aria-valuenow="1"] .kicon,
+    #toggle[aria-valuenow="2"] .kicon {
+      color: #111;
+    }
+
+    #toggle .ki {
+      opacity: 0;
+      transition: opacity .2s ease;
+    }
+
+    #toggle[aria-valuenow="0"] .ki0,
+    #toggle[aria-valuenow="1"] .ki1,
+    #toggle[aria-valuenow="2"] .ki2 {
+      opacity: 1;
+    }
+
+    #toggle:focus-visible {
+      outline: 2px solid #bdbdbd;
+      outline-offset: 4px;
+      border-radius: 39px;
+    }
+
+    /* ---------- Side tab (Group_43.svg) on the middle of the right edge; the slide toggle pops out of it to the left ---------- */
+    #tgTab {
+      left: 932px;
+      top: 294.5px;
+      width: 20px;
+      height: 94px;
+      padding: 0;
+      border: 0;
+      background: none;
+      cursor: pointer;
+      outline: none;
+      z-index: 12;
+      transition: filter .2s ease, transform .45s cubic-bezier(.2, .9, .3, 1.1);
+    }
+
+    /* open: the tab rides out with the toggle and sits flush on its outer right side */
+    #stage.tg-open #tgTab {
+      transform: translateX(4px) scale(.7);
+      transform-origin: 0 50%;
+    }
+
+    #tgTab svg {
+      width: 100%;
+      height: 100%;
+      overflow: visible;
+    }
+
+    #tgTab .tg-chev {
+      stroke: #fff;
+      stroke-opacity: .7;
+      transform-box: fill-box;
+      transform-origin: center;
+      transition: transform .4s cubic-bezier(.2, .9, .3, 1), stroke-opacity .2s;
+    }
+
+    #tgTab:hover .tg-chev,
+    #tgTab:focus-visible .tg-chev {
+      stroke-opacity: 1;
+    }
+
+    #tgTab:focus-visible {
+      filter: drop-shadow(0 0 6px rgba(255, 255, 255, .6));
+    }
+
+    /* open: whole tab mirrors, flat side against the toggle, bump and chevron face out */
+    #tgTab svg {
+      transition: transform .45s cubic-bezier(.2, .9, .3, 1);
+    }
+
+    #stage.tg-open #tgTab svg {
+      transform: scaleX(-1);
+    }
+
+    #toggle {
+      transform-origin: 100% 50%;
+      transition: opacity .35s ease, transform .45s cubic-bezier(.2, .9, .3, 1.1), visibility 0s;
+    }
+
+    /* closed: the toggle is tucked into the tab */
+    #stage:not(.tg-open) #toggle {
+      transform: translateX(30px) scale(.55);
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      animation: none;
+      transition: opacity .25s ease, transform .35s cubic-bezier(.4, 0, .2, 1), visibility 0s .35s;
+    }
+
+    #stage.bezel-opening #tgTab {
+      animation: uiBloomIn 0.34s cubic-bezier(0.16, 1, 0.3, 1) 0.50s both;
+    }
+
+    #stage.bezel-closing #tgTab {
+      animation: uiCollapseOut 0.16s cubic-bezier(0.4, 0, 0.2, 1) 0.00s both;
+      pointer-events: none;
+    }
+
+    #ui3.chatting~#tgTab {
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity .35s ease;
+    }
+
+    /* ---------- Gradient backlight on every clickable ---------- */
+    .sq,
+    .wide,
+    #toggle,
+    #prompt {
+      isolation: isolate;
+      --glow: radial-gradient(circle 120px at var(--mx, 50%) var(--my, 50%), #fff 0%, rgba(255, 255, 255, .55) 35%, rgba(255, 255, 255, 0) 75%);
+    }
+
+    .sq::before,
+    .wide::before,
+    #toggle::before,
+    #prompt::before {
+      content: "";
+      position: absolute;
+      inset: -5px;
+      z-index: -1;
+      pointer-events: none;
+      background: var(--glow);
+      filter: blur(11px);
+      opacity: var(--o, .12);
+      transition: opacity .25s ease, inset .3s ease;
+    }
+
+    .sq::before {
+      border-radius: 34px;
+    }
+
+    .wide::before {
+      border-radius: 36px;
+    }
+
+    #toggle::before {
+      border-radius: 43px;
+    }
+
+    .sq:hover::before,
+    .sq:focus-within::before,
+    .wide:hover::before,
+    .wide:focus-within::before,
+    #toggle:hover::before,
+    #toggle:focus-visible::before,
+    #toggle:active::before,
+    #prompt:hover::before,
+    #prompt:focus-within::before {
+      inset: -7px;
+    }
+
+    #prompt::before {
+      border-radius: 50px;
+    }
+
+    /* ---------- Interface tabs & smooth blurred transition ---------- */
+    #ui1,
+    #ui2 {
+      left: 0;
+      top: 0;
+      width: 1040px;
+      height: 679px;
+      opacity: 0;
+      filter: blur(14px);
+      clip-path: inset(78px 89px 78px 91px round 125px);
+      visibility: hidden;
+      transition: opacity .5s cubic-bezier(0.25, 1, 0.5, 1), filter .5s cubic-bezier(0.25, 1, 0.5, 1), visibility 0s .5s;
+      pointer-events: none;
+      will-change: opacity, filter;
+    }
+
+    /* 3rd slide has dark atmosphere transition */
+    #ui3 {
+      left: 0;
+      top: 0;
+      width: 1040px;
+      height: 679px;
+      opacity: 0;
+      filter: blur(14px) brightness(0.18);
+      clip-path: inset(78px 89px 78px 91px round 125px);
+      visibility: hidden;
+      transition: opacity .5s cubic-bezier(0.25, 1, 0.5, 1), filter .5s cubic-bezier(0.25, 1, 0.5, 1), visibility 0s .5s;
+      pointer-events: none;
+      will-change: opacity, filter;
+    }
+
+    #stage.view3 #ui2 {
+      filter: blur(14px) brightness(0.18);
+    }
+
+    #ui1>*,
+    #ui2>*,
+    #ui3>* {
+      position: absolute;
+    }
+
+    #stage:not(.view2):not(.view3) #ui1,
+    #stage.view2 #ui2,
+    #stage.view3 #ui3 {
+      opacity: 1;
+      filter: blur(0px) brightness(1);
+      visibility: visible;
+      pointer-events: auto;
+      transition: opacity .5s cubic-bezier(0.25, 1, 0.5, 1), filter .5s cubic-bezier(0.25, 1, 0.5, 1), visibility 0s 0s;
+    }
+
+    /* leaving slide 1 for the timeline: quick fade so the reveal starts on a clean screen */
+    #stage.view2 #ui1 {
+      transition: opacity .2s ease, filter .2s ease, visibility 0s .2s;
+    }
+
+    #stage.view2 #ui1 *,
+    #stage.view3 #ui1 *,
+    #stage:not(.view2) #ui2 *,
+    #stage:not(.view3) #ui3 * {
+      pointer-events: none !important;
+    }
+
+    #title2 {
+      left: 390px;
+      width: 260px;
+    }
+
+    #title2 div {
+      font-size: 22px;
+      white-space: nowrap;
+    }
+
+    #bezel2 text {
+      font-family: 'Poppins', sans-serif;
+      fill: #fff;
+    }
+
+    .tl-label {
+      font-size: 19px;
+      font-weight: 400;
+      text-anchor: middle;
+      dominant-baseline: central;
+      transition: fill 0.2s, opacity 0.2s;
+    }
+
+    .tl-label.major {
+      font-size: 25px;
+      font-weight: 700;
+    }
+
+    /* Past days (Yesterday): Warm amber tint */
+    .tl-label.yesterday {
+      fill: rgba(255, 196, 130, 0.78);
+    }
+
+    .tl-label.yesterday.major {
+      fill: #ffb86b;
+      stroke: rgba(255, 184, 107, .28);
+      stroke-width: 7px;
+      stroke-linejoin: round;
+      paint-order: stroke;
+    }
+
+    .tick.yesterday {
+      stroke: #ffb86b;
+      stroke-opacity: 0.45;
+    }
+
+    .tick.yesterday.major {
+      stroke: #ffb86b;
+      stroke-opacity: 0.95;
+      stroke-width: 4px;
+    }
+
+    .mt.yesterday {
+      stroke: #ffb86b;
+      stroke-opacity: 0.35;
+    }
+
+    .tl-day-badge.yesterday text {
+      fill: #ffd9a8;
+    }
+
+    /* Today: Crisp Pure White */
+    .tl-label.today {
+      fill: rgba(255, 255, 255, 0.9);
+    }
+
+    .tl-label.today.major {
+      fill: #ffffff;
+      stroke: rgba(255, 255, 255, .28);
+      stroke-width: 7px;
+      stroke-linejoin: round;
+      paint-order: stroke;
+    }
+
+    .tick.today {
+      stroke: #ffffff;
+      stroke-opacity: 0.55;
+    }
+
+    .tick.today.major {
+      stroke: #ffffff;
+      stroke-opacity: 1;
+      stroke-width: 4.5px;
+    }
+
+    .mt.today {
+      stroke: #ffffff;
+      stroke-opacity: 0.4;
+    }
+
+    /* Future days (Tomorrow): Cool Cyan / Aqua tint */
+    .tl-label.tomorrow {
+      fill: rgba(140, 228, 255, 0.78);
+    }
+
+    .tl-label.tomorrow.major {
+      fill: #64d2ff;
+      stroke: rgba(100, 210, 255, .28);
+      stroke-width: 7px;
+      stroke-linejoin: round;
+      paint-order: stroke;
+    }
+
+    .tick.tomorrow {
+      stroke: #64d2ff;
+      stroke-opacity: 0.45;
+    }
+
+    .tick.tomorrow.major {
+      stroke: #64d2ff;
+      stroke-opacity: 0.95;
+      stroke-width: 4px;
+    }
+
+    .mt.tomorrow {
+      stroke: #64d2ff;
+      stroke-opacity: 0.35;
+    }
+
+    .tick.on {
+      stroke-opacity: 1 !important;
+      stroke-width: 5px !important;
+    }
+
+    .mt {
+      stroke-linecap: round;
+      stroke-width: 1.5;
+    }
+
+    .mt.half {
+      stroke-width: 2.2;
+    }
+
+    .tl-day-badge {
+      pointer-events: none;
+    }
+
+    .tl-day-badge rect {
+      fill: rgba(18, 18, 22, 0.94);
+      stroke: rgba(255, 255, 255, 0.35);
+      stroke-width: 1.8px;
+      rx: 14px;
+    }
+
+    .tl-day-badge.today rect {
