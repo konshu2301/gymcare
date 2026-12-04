@@ -177,3 +177,93 @@ export async function registerStudio(app, { mongo, OLLAMA, here, port = +process
       ]);
       return {
         ollama: OLLAMA, ollamaVersion: version, ollamaUp: !!version,
+        appDb: process.env.MONGO_DB || 'gymcare', metricsDb: mdb.databaseName, ttlDays: TTL_DAYS,
+        counts: { llm_calls: nCalls, guardrail_events: nGuards, presets: nPresets },
+        activePresetId: active?._id || null
+      };
+    });
+
+    // ----- models -----
+    inst.get('/api/models', async (req, reply) => {
+      try {
+        const tags = await (await ollama('/api/tags', null, 'GET')).json();
+        const rows = await Promise.all((tags.models || []).map(async m => {
+          const j = await ollama('/api/show', { model: m.name }).then(r => r.json()).catch(() => ({}));
+          const mi = j.model_info || {}, ck = Object.keys(mi).find(k => k.endsWith('.context_length'));
+          return {
+            name: m.name, size: m.size, modified: m.modified_at,
+            params: j.details?.parameter_size || m.details?.parameter_size || '', quant: j.details?.quantization_level || m.details?.quantization_level || '',
+            family: j.details?.family || m.details?.family || '', caps: j.capabilities || [], ctx: ck ? +mi[ck] || 0 : 0
+          };
+        }));
+        return { models: rows };
+      } catch (e) { return fail(reply, e); }
+    });
+    inst.get('/api/models/show', async (req, reply) => {
+      try {
+        const j = await (await ollama('/api/show', { model: String(req.query.name || '') })).json();
+        return { modelfile: j.modelfile || '', parameters: j.parameters || '', template: j.template || '', system: j.system || '', details: j.details || {}, caps: j.capabilities || [] };
+      } catch (e) { return fail(reply, e); }
+    });
+    inst.get('/api/ps', async (req, reply) => {
+      try { return await (await ollama('/api/ps', null, 'GET')).json(); } catch (e) { return fail(reply, e); }
+    });
+    inst.post('/api/unload', async (req, reply) => {
+      try { await ollama('/api/generate', { model: String(req.body?.model || ''), keep_alive: 0 }); return { ok: true }; } catch (e) { return fail(reply, e); }
+    });
+    inst.post('/api/delete', async (req, reply) => {
+      try { await ollama('/api/delete', { model: String(req.body?.model || '') }, 'DELETE'); return { ok: true }; } catch (e) { return fail(reply, e); }
+    });
+    inst.post('/api/copy', async (req, reply) => {
+      const { source, destination } = req.body || {};
+      if (!source || !destination) return reply.code(400).send({ error: 'source and destination required' });
+      try { await ollama('/api/copy', { source, destination }); return { ok: true }; } catch (e) { return fail(reply, e); }
+    });
+
+    // streaming passthrough for pull and create: one JSON line per progress event
+    const pipeNdjson = async (reply, path, body) => {
+      reply.hijack();
+      const res = reply.raw;
+      res.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-cache' });
+      const ac = new AbortController();
+      res.on('close', () => { if (!res.writableEnded) ac.abort(); });
+      try {
+        const r = await fetch(OLLAMA + path, { method: 'POST', headers: JSONH, body: JSON.stringify({ ...body, stream: true }), signal: ac.signal });
+        if (!r.ok) throw new Error((await r.text()).slice(0, 300) || `Ollama ${r.status}`);
+        for await (const chunk of r.body) if (!res.destroyed) res.write(chunk);
+      } catch (e) { if (!res.destroyed && !ac.signal.aborted) res.write(JSON.stringify({ error: e.message }) + '\n'); }
+      res.end();
+    };
+    inst.post('/api/pull', async (req, reply) => {
+      const model = String(req.body?.model || '').trim();
+      if (!/^[\w.\-:/]+$/.test(model)) return reply.code(400).send({ error: 'bad model name' });
+      return pipeNdjson(reply, '/api/pull', { model });
+    });
+    inst.post('/api/create', async (req, reply) => {
+      const b = req.body || {};
+      const name = String(b.name || '').trim(), from = String(b.from || '').trim();
+      if (!/^[\w.\-:/]+$/.test(name) || !from) return reply.code(400).send({ error: 'name and from required' });
+      const body = { model: name, from };
+      if (b.system) body.system = String(b.system).slice(0, 20000);
+      if (b.template) body.template = String(b.template).slice(0, 20000);
+      const o = sanitizeOptions(b.parameters);
+      if (Object.keys(o).length) body.parameters = o;
+      return pipeNdjson(reply, '/api/create', body);
+    });
+
+    // ----- generate (playground, compare, benchmark): streams our own small events -----
+    inst.post('/api/generate', async (req, reply) => {
+      const b = req.body || {};
+      if (!b.model || !Array.isArray(b.messages) || !b.messages.length) return reply.code(400).send({ error: 'model and messages required' });
+      const options = sanitizeOptions(b.options);
+      const msgs = b.messages.slice(-40).map(m => ({ role: m.role === 'assistant' ? 'assistant' : m.role === 'system' ? 'system' : 'user', content: String(m.content || '').slice(0, 60000) }));
+      if (b.system && String(b.system).trim()) msgs.unshift({ role: 'system', content: String(b.system).slice(0, 20000) });
+      const body = { model: String(b.model), messages: msgs, stream: true, options };
+      if (typeof b.think === 'boolean') body.think = b.think;
+      const fmt = cleanFormat(b.format); if (fmt) body.format = fmt;
+      const ka = cleanKeepAlive(b.keep_alive); if (ka) body.keep_alive = ka;
+      const purpose = ['studio', 'benchmark'].includes(b.purpose) ? b.purpose : 'studio';
+
+      reply.hijack();
+      const res = reply.raw;
+      res.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no' });
