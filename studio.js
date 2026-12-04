@@ -87,3 +87,93 @@ export function statsFromFinal(f, { startedAt, ttftMs, numCtx } = {}) {
     completionTokens: ct,
     totalDurationMs: round(total, 0),
     loadMs: round(ms(f.load_duration), 0),
+    ttftMs: round(ttftMs, 0),
+    tokensPerSec: ct && evalS ? round(ct / (evalS / 1000), 1) : null,
+    promptTokensPerSec: pt && promptS ? round(pt / (promptS / 1000), 1) : null,
+    contextUtilizationPct: numCtx && (pt != null || ct != null) ? round(((pt || 0) + (ct || 0)) / numCtx * 100, 1) : null
+  };
+}
+
+export async function registerStudio(app, { mongo, OLLAMA, here, port = +process.env.PORT || 3000 }) {
+  const mdb = mongo.db(process.env.METRICS_DB || 'gymcare_metrics');
+  const calls = mdb.collection('llm_calls'), guards = mdb.collection('guardrail_events'), presets = mdb.collection('presets');
+  const TTL_DAYS = +process.env.METRICS_TTL_DAYS || 90;
+  const JSONH = { 'Content-Type': 'application/json' };
+
+  await calls.createIndex({ at: -1 });
+  await calls.createIndex({ model: 1, purpose: 1, at: -1 });
+  await calls.createIndex({ runId: 1 }, { partialFilterExpression: { runId: { $type: 'string' } } });
+  await calls.createIndex({ at: 1 }, { expireAfterSeconds: TTL_DAYS * 86400, name: 'ttl_at' });
+  await guards.createIndex({ at: -1 });
+  await guards.createIndex({ at: 1 }, { expireAfterSeconds: TTL_DAYS * 86400, name: 'ttl_at' });
+  await presets.createIndex({ active: 1 }, { unique: true, partialFilterExpression: { active: true }, name: 'one_active' });
+
+  // ───────────── helpers the main app calls ─────────────
+  function recordLlmCall({ purpose, model, startedAt, ttftMs = null, final = null, success = true, error = null, numCtx = null, think = null, temperature = null, presetId = null, runId = null }) {
+    const doc = {
+      at: new Date(), type: 'llm', model: String(model || 'unknown'), purpose: purpose || 'chat', success: !!success,
+      ...statsFromFinal(final, { startedAt, ttftMs, numCtx }),
+      numCtx: numCtx ?? null, think: typeof think === 'boolean' ? think : null, temperature: temperature ?? null
+    };
+    if (error) doc.error = String(error).slice(0, 200);
+    if (presetId) doc.presetId = presetId;
+    if (runId) doc.runId = String(runId).slice(0, 64);
+    calls.insertOne(doc).catch(e => console.warn('[studio] metrics insert failed:', e.message));   // fire and forget, never slows a reply
+  }
+  function recordGuardrail({ verdict, jailbreakRisk, medicalSafetyScore, biometricAdherenceScore, findingsCount }) {
+    guards.insertOne({ at: new Date(), type: 'guardrail', verdict, jailbreakRisk, medicalSafetyScore, biometricAdherenceScore, findingsCount: findingsCount || 0 })
+      .catch(e => console.warn('[studio] guardrail insert failed:', e.message));
+  }
+
+  // active preset cache (read once, refreshed on every change)
+  let active = null;
+  const refreshActive = async () => { active = await presets.findOne({ active: true }); };
+  await refreshActive();
+  const preset = () => active;
+
+  // merge the active preset into what /api/chat is about to send to Ollama.
+  // Preset wins over app defaults for every option it sets; with no active preset nothing changes.
+  function applyToChat({ system, options, think, keepAlive }) {
+    const p = active;
+    if (!p) return { system, options, think, keepAlive, presetId: null };
+    const sys = p.system_extra ? (p.system_mode === 'replace' ? p.system_extra : system + '\n\n' + p.system_extra) : system;
+    return {
+      system: sys,
+      options: { ...options, ...sanitizeOptions(p.options) },
+      think: typeof p.think === 'boolean' ? p.think : think,
+      keepAlive: p.keep_alive || keepAlive,
+      presetId: p._id,
+      format: p.format || undefined
+    };
+  }
+
+  // ───────────── routes ─────────────
+  await app.register(async inst => {
+    // loopback only: reject cross-site pages and DNS-rebinding hosts (the app's CORS plugin is permissive)
+    inst.addHook('onRequest', async (req, reply) => {
+      const host = String(req.headers.host || '');
+      if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host)) return reply.code(403).send({ error: 'bad host' });
+      const o = req.headers.origin;
+      if (o && !/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(o)) return reply.code(403).send({ error: 'bad origin' });
+      if (req.method !== 'GET' && req.headers['sec-fetch-site'] === 'cross-site') return reply.code(403).send({ error: 'cross-site blocked' });
+    });
+
+    const page = join(here, 'public', 'studio.html');
+    inst.get('/', (req, reply) => existsSync(page) ? reply.type('text/html').send(readFileSync(page)) : reply.code(404).send('studio.html missing in /public'));
+
+    const ollama = async (path, body, method = 'POST') => {
+      const r = await fetch(OLLAMA + path, { method, headers: JSONH, body: body ? JSON.stringify(body) : undefined });
+      if (!r.ok) throw new Error((await r.text().catch(() => '')).slice(0, 300) || `Ollama ${r.status}`);
+      return r;
+    };
+    const fail = (reply, e, code = 502) => reply.code(code).send({ error: e.message || String(e) });
+
+    inst.get('/api/spec', async () => ({ options: OPTION_SPEC }));
+
+    inst.get('/api/info', async () => {
+      const [version, nCalls, nGuards, nPresets] = await Promise.all([
+        fetch(OLLAMA + '/api/version').then(r => r.json()).then(j => j.version).catch(() => null),
+        calls.estimatedDocumentCount(), guards.estimatedDocumentCount(), presets.estimatedDocumentCount()
+      ]);
+      return {
+        ollama: OLLAMA, ollamaVersion: version, ollamaUp: !!version,
