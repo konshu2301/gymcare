@@ -215,3 +215,111 @@ const waitFor = (ok, ms) => new Promise(res => {         // resolves as soon as 
 });
 function killWorkers() { try { whisperWorker?.kill(); } catch { } try { kokoroWorker?.kill(); } catch { } }
 for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => { killWorkers(); process.exit(0); });
+process.on('exit', killWorkers);
+
+// Managed persistent Whisper worker process for sub-second transcriptions
+let whisperWorker = null;
+const whisperPending = new Map();
+let whisperWorkerReady = false;
+const whisperIdle = makeIdle(() => whisperWorker, () => whisperPending.size > 0);
+
+function initWhisperWorker() {
+  if (whisperWorker) return;
+  try {
+    const scriptPath = join(here, 'voice', 'whisper_transcribe.py');
+    if (!existsSync(scriptPath)) return;
+    whisperWorker = spawn(PY, [scriptPath, '--worker'], {
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...process.env, PYTHONUNBUFFERED: '1', WHISPER_MODEL }
+    });
+
+    let buf = '';
+    whisperWorker.stdout.on('data', chunk => {
+      buf += chunk.toString();
+      let nl;
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (!line) continue;
+        try {
+          const msg = JSON.parse(line);
+          if (msg.status === 'ready') {
+            whisperWorkerReady = true;
+          } else if (msg.id && whisperPending.has(msg.id)) {
+            const { resolve, reject } = whisperPending.get(msg.id);
+            whisperPending.delete(msg.id);
+            if (msg.error) reject(new Error(msg.error));
+            else resolve(msg.text || '');
+          }
+        } catch { }
+      }
+    });
+
+    whisperWorker.stderr.on('data', chunk => {
+      const msg = chunk.toString().trim();
+      if (msg && !msg.includes('UserWarning')) {
+        console.warn('[whisperWorker]', msg);
+      }
+    });
+
+    whisperWorker.on('error', err => {
+      console.warn('[whisperWorker error]', err.message);
+      whisperWorker = null;
+      whisperWorkerReady = false;
+    });
+
+    whisperWorker.on('exit', (code, sig) => {
+      whisperWorker = null;
+      whisperWorkerReady = false;
+      for (const [id, { reject }] of whisperPending.entries()) {
+        reject(new Error('Whisper worker exited: ' + code));
+      }
+      whisperPending.clear();
+    });
+  } catch (err) {
+    whisperWorker = null;
+    whisperWorkerReady = false;
+  }
+}
+
+async function transcribe(a, modelName = null) {
+  if (!a?.data) return '';
+  whisperIdle.touch();
+  if (!whisperWorker) initWhisperWorker();                                    // first use, or after an idle stop: start the worker now
+  if (whisperWorker && !whisperWorkerReady) await waitFor(() => whisperWorkerReady || !whisperWorker, 60000);
+  const id = randomUUID();
+  const ext = (a.mime && a.mime.includes('webm')) ? 'webm' : (a.mime && a.mime.includes('mp4')) ? 'm4a' : 'wav';
+  const audioFile = join(tmpdir(), `whisper-${id}.${ext}`);
+  const targetModel = modelName || WHISPER_MODEL;
+  try {
+    writeFileSync(audioFile, Buffer.from(a.data, 'base64'));
+
+    // 1. Try warm worker first for instant transcription
+    if (whisperWorker && whisperWorkerReady) {
+      return await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          whisperPending.delete(id);
+          reject(new Error('Whisper worker timeout'));
+        }, 30000);
+        whisperPending.set(id, {
+          resolve: text => { clearTimeout(timer); whisperIdle.touch(); resolve(text.trim()); },
+          reject: err => { clearTimeout(timer); reject(err); }
+        });
+        whisperWorker.stdin.write(JSON.stringify({ id, path: audioFile, model: targetModel }) + '\n');
+      });
+    }
+
+    // 2. On-demand single-shot fallback
+    const scriptPath = join(here, 'voice', 'whisper_transcribe.py');
+    const out = await new Promise((res, rej) => {
+      const p = spawn(PY, [scriptPath, audioFile, targetModel], {
+        windowsHide: true,
+        env: { ...process.env, PYTHONUNBUFFERED: '1', WHISPER_MODEL: targetModel }
+      });
+      let o = '', e = '';
+      p.stdout.on('data', d => o += d);
+      p.stderr.on('data', d => e = (e + d).slice(-800));
+      p.on('error', rej);
+      p.on('close', code => code === 0 ? res(o) : rej(new Error(e.trim() || 'whisper exit ' + code)));
+    });
