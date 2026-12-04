@@ -1,0 +1,798 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GymCare</title>
+  <link rel="icon" type="image/svg+xml" href="/public/GC_logo.svg">
+  <style>
+    /* ====== FONTS ====== */
+
+    @font-face {
+      font-family: 'Poppins';
+      font-style: normal;
+      font-weight: 300;
+      font-display: swap;
+      src: url('/fonts/Poppins-Light.woff2') format('woff2');
+    }
+
+    @font-face {
+      font-family: 'Poppins';
+      font-style: normal;
+      font-weight: 400;
+      font-display: swap;
+      src: url('/fonts/Poppins-Regular.woff2') format('woff2');
+    }
+
+    /* ====== KEYFRAMES (all 24, order does not matter, names unique) ====== */
+
+    /* Single parametric keyframe: each bezel rect sets its own --f0/--f1/--s1/--gf */
+    @keyframes bezelPulse {
+      0% {
+        fill: var(--f0);
+        stroke: transparent;
+        stroke-width: 0;
+        filter: none;
+      }
+
+      40% {
+        fill: var(--f1);
+        stroke: var(--s1);
+        stroke-width: 3px;
+        filter: var(--gf);
+      }
+
+      100% {
+        fill: var(--f0);
+        stroke: transparent;
+        stroke-width: 0;
+        filter: none;
+      }
+    }
+
+    @keyframes bezelBloomWhite {
+      0% {
+        opacity: 0;
+        transform: scale(0.02);
+        filter: drop-shadow(0 0 32px rgba(255, 255, 255, 0.95)) drop-shadow(0 0 10px rgba(255, 255, 255, 0.9));
+      }
+
+      20% {
+        opacity: 1;
+        filter: drop-shadow(0 0 20px rgba(255, 255, 255, 0.8));
+      }
+
+      80% {
+        filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.3));
+      }
+
+      100% {
+        opacity: 1;
+        transform: scale(1);
+        filter: none;
+      }
+    }
+
+    @keyframes bezelBloom {
+      0% {
+        opacity: 0;
+        transform: scale(0.02);
+      }
+
+      25% {
+        opacity: 1;
+      }
+
+      100% {
+        opacity: 1;
+        transform: scale(1);
+      }
+    }
+
+    @keyframes uiBloomIn {
+      0% {
+        opacity: 0;
+        filter: blur(6px);
+      }
+
+      100% {
+        opacity: 1;
+        filter: blur(0px);
+      }
+    }
+
+    @keyframes bezelCollapse {
+      0% {
+        opacity: 1;
+        transform: scale(1);
+      }
+
+      80% {
+        opacity: 1;
+      }
+
+      100% {
+        opacity: 0;
+        transform: scale(0.02);
+      }
+    }
+
+    @keyframes bezelCollapseWhite {
+      0% {
+        opacity: 1;
+        transform: scale(1);
+        filter: none;
+      }
+
+      30% {
+        filter: drop-shadow(0 0 12px rgba(255, 255, 255, 0.6));
+      }
+
+      70% {
+        opacity: 1;
+        filter: drop-shadow(0 0 28px rgba(255, 255, 255, 0.95));
+      }
+
+      100% {
+        opacity: 0;
+        transform: scale(0.02);
+        filter: drop-shadow(0 0 38px rgba(255, 255, 255, 1)) drop-shadow(0 0 12px rgba(255, 255, 255, 0.9));
+      }
+    }
+
+    @keyframes uiCollapseOut {
+      0% {
+        opacity: 1;
+        transform: scale(1);
+        filter: blur(0px);
+      }
+
+      100% {
+        opacity: 0;
+        transform: scale(0.94);
+        filter: blur(6px);
+      }
+    }
+
+    @keyframes boxBloomIn {
+      0% {
+        opacity: 0;
+        transform: scale(0.05);
+        box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85), 0 0 16px rgba(255, 255, 255, 0.45);
+      }
+
+      35% {
+        opacity: 1;
+        box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.65), 0 0 10px rgba(255, 255, 255, 0.3);
+      }
+
+      100% {
+        opacity: 1;
+        transform: scale(1);
+        box-shadow: none;
+      }
+    }
+
+    @keyframes boxCollapseOut {
+      0% {
+        opacity: 1;
+        transform: scale(1);
+        box-shadow: none;
+      }
+
+      40% {
+        box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85), 0 0 18px rgba(255, 255, 255, 0.55);
+      }
+
+      100% {
+        opacity: 0;
+        transform: scale(0.04);
+        box-shadow: 0 0 0 3px rgba(255, 255, 255, 1), 0 0 30px rgba(255, 255, 255, 0.85);
+      }
+    }
+
+    @keyframes sdBoxBloom {
+      0% {
+        opacity: 0;
+        transform: scale(0.06);
+        box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.95), 0 0 35px rgba(255, 255, 255, 0.7);
+      }
+
+      35% {
+        opacity: 1;
+        box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.7), 0 0 20px rgba(255, 255, 255, 0.4);
+      }
+
+      100% {
+        opacity: 1;
+        transform: scale(1);
+        box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.15), 0 10px 40px rgba(0, 0, 0, 0.6);
+      }
+    }
+
+    @keyframes sdBoxCollapse {
+      0% {
+        opacity: 1;
+        transform: scale(1);
+        box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.15), 0 10px 40px rgba(0, 0, 0, 0.6);
+      }
+
+      40% {
+        box-shadow: 0 0 0 2.5px rgba(255, 255, 255, 0.9), 0 0 28px rgba(255, 255, 255, 0.75);
+      }
+
+      100% {
+        opacity: 0;
+        transform: scale(0.03);
+        box-shadow: 0 0 0 4px rgba(255, 255, 255, 1), 0 0 45px rgba(255, 255, 255, 1);
+      }
+    }
+
+    @keyframes sdInBloom {
+      0% {
+        opacity: 0;
+        transform: scale(0.1);
+      }
+
+      40% {
+        opacity: 1;
+      }
+
+      100% {
+        opacity: 1;
+        transform: scale(1);
+      }
+    }
+
+    @keyframes sdInCollapse {
+      0% {
+        opacity: 1;
+        transform: scale(1);
+      }
+
+      100% {
+        opacity: 0;
+        transform: scale(0.04);
+      }
+    }
+
+    @keyframes infoIn {
+      from {
+        opacity: 0;
+      }
+
+      to {
+        opacity: 1;
+      }
+    }
+
+    @keyframes blurIn {
+      from {
+        opacity: 0;
+        filter: blur(9px);
+        transform: translateY(-5px) scale(.97);
+      }
+
+      to {
+        opacity: 1;
+        filter: blur(0);
+        transform: none;
+      }
+    }
+
+    @keyframes tlDatePulse {
+      0% {
+        transform: scale(1);
+        opacity: 0.6;
+      }
+
+      50% {
+        transform: scale(1.08);
+        opacity: 1;
+        color: #fff;
+        text-shadow: 0 0 10px rgba(255, 255, 255, 0.8);
+      }
+
+      100% {
+        transform: scale(1);
+        opacity: 1;
+      }
+    }
+
+    @keyframes spinDumbbell {
+      0% {
+        transform: rotate(0deg);
+      }
+
+      100% {
+        transform: rotate(360deg);
+      }
+    }
+
+    /* Waking (rising sun & glowing rays) */
+    @keyframes wakeSunRise {
+
+      0%,
+      100% {
+        transform: translateY(0);
+      }
+
+      50% {
+        transform: translateY(-2px);
+      }
+    }
+
+    @keyframes wakeRayShine {
+
+      0%,
+      100% {
+        opacity: 0.35;
+        transform: scale(0.9);
+      }
+
+      50% {
+        opacity: 1;
+        transform: scale(1.12);
+      }
+    }
+
+    /* Stirring (stirring noodles in bowl) */
+    @keyframes stirMotion {
+      0% {
+        transform: rotate(0deg) translateY(0);
+      }
+
+      25% {
+        transform: rotate(-6deg) translateY(-1px);
+      }
+
+      50% {
+        transform: rotate(6deg) translateY(1px);
+      }
+
+      75% {
+        transform: rotate(-4deg) translateY(-0.5px);
+      }
+
+      100% {
+        transform: rotate(0deg) translateY(0);
+      }
+    }
+
+    @keyframes steamDrift {
+      0% {
+        transform: translateY(0);
+        opacity: 0.2;
+      }
+
+      50% {
+        opacity: 0.9;
+      }
+
+      100% {
+        transform: translateY(-3.5px);
+        opacity: 0;
+      }
+    }
+
+    /* Musing (pulsing brain & synapses) */
+    @keyframes brainThink {
+
+      0%,
+      100% {
+        transform: scale(1);
+        filter: drop-shadow(0 0 2px rgba(255, 255, 255, 0.3));
+      }
+
+      50% {
+        transform: scale(1.08);
+        filter: drop-shadow(0 0 7px rgba(255, 255, 255, 0.9));
+      }
+    }
+
+    @keyframes synapseBlink {
+
+      0%,
+      100% {
+        opacity: 0.25;
+      }
+
+      50% {
+        opacity: 1;
+      }
+    }
+
+    @keyframes micPulse {
+
+      0%,
+      100% {
+        box-shadow: 0 0 0 0 rgba(192, 57, 43, .55);
+      }
+
+      50% {
+        box-shadow: 0 0 0 6px rgba(192, 57, 43, 0);
+      }
+    }
+
+    /* ====== RULES (original cascade order kept: later rules override earlier ones) ====== */
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    /* Utility: hide scrollbars (used on many scrollable containers) */
+    .no-scroll {
+      scrollbar-width: none;
+    }
+
+    .no-scroll::-webkit-scrollbar {
+      display: none;
+    }
+
+    html,
+    body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: transparent !important;
+    }
+
+    body {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: 'Poppins', sans-serif;
+      color: #fff;
+    }
+
+    /* ---------- Custom Window Controls & Drag Area ---------- */
+    /* zero-size anchor on the bezel's top-right corner (stage x = 1010, y = 22); the dots position themselves from it */
+    #winControls {
+      position: absolute;
+      top: 22px;
+      right: 30px;
+      width: 0;
+      height: 0;
+      z-index: 50;
+    }
+
+    /* Allows dragging the window by holding the empty top bezel bar */
+    .drag-region {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 160px;
+      height: 48px;
+      -webkit-app-region: drag;
+      pointer-events: auto;
+    }
+
+    .win-btns {
+      position: absolute;
+      top: 0;
+      right: 0;
+      width: 0;
+      height: 0;
+    }
+
+    /* macOS traffic lights following the curve of the outermost (light-grey) bezel rim, top-right corner.
+       Centre-line of the rim: corner radius 159 - 6.3 = 152.7. Dots sit at 37.5 / 45 / 52.5 degrees around it. */
+    .win-btns button {
+      position: absolute;
+      box-sizing: border-box;
+      width: 16px;
+      height: 16px;
+      padding: 0;
+      border: 0;
+      background: none;
+      cursor: pointer;
+      outline: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      -webkit-app-region: no-drag;
+    }
+
+    .win-btns button::before {
+      content: "";
+      position: absolute;
+      inset: 2px;
+      box-sizing: border-box;
+      border-radius: 50%;
+      background: var(--c);
+      border: 1px solid var(--cb);
+      transition: filter 0.15s;
+    }
+
+    .win-btns button:active::before {
+      filter: brightness(0.8);
+    }
+
+    #btnClose {
+      right: 58.04px;
+      top: 29.85px;
+      --c: #ff5a52;
+      --cb: #e0443e;
+      color: #7d0a0a;
+    }
+
+    #btnMin {
+      right: 43.02px;
+      top: 43.02px;
+      --c: #fdb83d;
+      --cb: #dea123;
+      color: #995a14;
+    }
+
+    #btnMax {
+      right: 29.85px;
+      top: 58.04px;
+      --c: #34c84a;
+      --cb: #27aa35;
+      color: #0a6b0e;
+    }
+
+    /* glyph shows only on the individual dot being hovered */
+    .win-btns button svg {
+      position: relative;
+      width: 6px;
+      height: 6px;
+      display: block;
+      flex: none;
+      stroke: currentColor;
+      stroke-width: 1.2;
+      fill: none;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      opacity: 0;
+      transition: opacity 0.12s;
+    }
+
+    .win-btns button:hover svg {
+      opacity: 1;
+    }
+
+    .win-btns button svg .tri {
+      fill: currentColor;
+      stroke: none;
+    }
+
+    /* 1040 x 679 design space, scaled to the window by script */
+    #stage {
+      position: relative;
+      width: 1040px;
+      height: 679px;
+      flex: none;
+      background: transparent !important;
+      transform-origin: center;
+    }
+
+    #stage>* {
+      position: absolute;
+    }
+
+    svg {
+      display: block;
+    }
+
+    /* Bezel (Group_11.svg, 2636x1722) */
+    #bezel,
+    #bezel2 {
+      left: 32px;
+      top: 22px;
+      width: 978px;
+      height: 639px;
+      pointer-events: none;
+    }
+
+    #bezel {
+      overflow: visible;
+    }
+
+    /* Glow up: In to out (4 -> 3 -> 2 -> 1) for 1st to 2nd */
+    #bezel.glow-up-in-out rect:nth-child(4),
+    #bezel.glow-in-out rect:nth-child(4) {
+      animation: bezelPulse 0.22s ease-out 0.00s forwards;
+    }
+
+    #bezel.glow-up-in-out rect:nth-child(3),
+    #bezel.glow-in-out rect:nth-child(3) {
+      animation: bezelPulse 0.22s ease-out 0.14s forwards;
+    }
+
+    #bezel.glow-up-in-out rect:nth-child(2),
+    #bezel.glow-in-out rect:nth-child(2) {
+      animation: bezelPulse 0.22s ease-out 0.28s forwards;
+    }
+
+    #bezel.glow-up-in-out rect:nth-child(1),
+    #bezel.glow-in-out rect:nth-child(1) {
+      animation: bezelPulse 0.22s ease-out 0.42s forwards;
+    }
+
+    /* Glow up: Out to in (1 -> 2 -> 3 -> 4) for 2nd to 1st */
+    #bezel.glow-up-out-in rect:nth-child(1) {
+      animation: bezelPulse 0.22s ease-out 0.00s forwards;
+    }
+
+    #bezel.glow-up-out-in rect:nth-child(2) {
+      animation: bezelPulse 0.22s ease-out 0.14s forwards;
+    }
+
+    #bezel.glow-up-out-in rect:nth-child(3) {
+      animation: bezelPulse 0.22s ease-out 0.28s forwards;
+    }
+
+    #bezel.glow-up-out-in rect:nth-child(4) {
+      animation: bezelPulse 0.22s ease-out 0.42s forwards;
+    }
+
+    /* Dark dip: Out to in (1 -> 2 -> 3 -> 4) for 2nd to 3rd */
+    #bezel.glow-dark-out-in rect:nth-child(1),
+    #bezel.glow-out-in rect:nth-child(1) {
+      animation: bezelPulse 0.22s ease-out 0.00s forwards;
+    }
+
+    #bezel.glow-dark-out-in rect:nth-child(2),
+    #bezel.glow-out-in rect:nth-child(2) {
+      animation: bezelPulse 0.22s ease-out 0.14s forwards;
+    }
+
+    #bezel.glow-dark-out-in rect:nth-child(3),
+    #bezel.glow-out-in rect:nth-child(3) {
+      animation: bezelPulse 0.22s ease-out 0.28s forwards;
+    }
+
+    #bezel.glow-dark-out-in rect:nth-child(4),
+    #bezel.glow-out-in rect:nth-child(4) {
+      animation: bezelPulse 0.22s ease-out 0.42s forwards;
+    }
+
+    /* Dark dip: In to out (4 -> 3 -> 2 -> 1) for 3rd to 2nd */
+    #bezel.glow-dark-in-out rect:nth-child(4) {
+      animation: bezelPulse 0.22s ease-out 0.00s forwards;
+    }
+
+    #bezel.glow-dark-in-out rect:nth-child(3) {
+      animation: bezelPulse 0.22s ease-out 0.14s forwards;
+    }
+
+    #bezel.glow-dark-in-out rect:nth-child(2) {
+      animation: bezelPulse 0.22s ease-out 0.28s forwards;
+    }
+
+    #bezel.glow-dark-in-out rect:nth-child(1) {
+      animation: bezelPulse 0.22s ease-out 0.42s forwards;
+    }
+
+    /* Per-layer glow variables (bright pulse: used for up transitions) */
+    #bezel rect:nth-child(1) {
+      --f0: #BFBFBF;
+      --f1: #cecece;
+      --s1: rgba(225, 225, 225, .75);
+      --gf: drop-shadow(0 0 2px rgba(240, 240, 240, .75)) drop-shadow(0 0 8px rgba(200, 200, 200, .45)) drop-shadow(0 0 18px rgba(160, 160, 160, .25));
+    }
+
+    #bezel rect:nth-child(2) {
+      --f0: #7B7B7B;
+      --f1: #989898;
+      --s1: rgba(185, 185, 185, .85);
+      --gf: drop-shadow(0 0 2px rgba(195, 195, 195, .7)) drop-shadow(0 0 8px rgba(150, 150, 150, .45)) drop-shadow(0 0 16px rgba(100, 100, 100, .25));
+    }
+
+    #bezel rect:nth-child(3) {
+      --f0: #313131;
+      --f1: #484848;
+      --s1: rgba(130, 130, 130, .8);
+      --gf: drop-shadow(0 0 2px rgba(135, 135, 135, .65)) drop-shadow(0 0 7px rgba(95, 95, 95, .45)) drop-shadow(0 0 14px rgba(55, 55, 55, .25));
+    }
+
+    #bezel rect:nth-child(4) {
+      --f0: #171717;
+      --f1: #2a2a2a;
+      --s1: rgba(85, 85, 85, .75);
+      --gf: drop-shadow(0 0 2px rgba(95, 95, 95, .6)) drop-shadow(0 0 6px rgba(60, 60, 60, .4)) drop-shadow(0 0 12px rgba(35, 35, 35, .25));
+    }
+
+    /* Dark-dip overrides: swap in darker pulse colours when transitioning to/from slide 3 */
+    #bezel.glow-dark-out-in rect:nth-child(1),
+    #bezel.glow-dark-in-out rect:nth-child(1),
+    #bezel.glow-out-in rect:nth-child(1) {
+      --f1: #707070;
+      --s1: rgba(0, 0, 0, .5);
+      --gf: drop-shadow(0 0 8px rgba(0, 0, 0, .65));
+    }
+
+    #bezel.glow-dark-out-in rect:nth-child(2),
+    #bezel.glow-dark-in-out rect:nth-child(2),
+    #bezel.glow-out-in rect:nth-child(2) {
+      --f1: #3c3c3c;
+      --s1: rgba(0, 0, 0, .6);
+      --gf: drop-shadow(0 0 8px rgba(0, 0, 0, .75));
+    }
+
+    #bezel.glow-dark-out-in rect:nth-child(3),
+    #bezel.glow-dark-in-out rect:nth-child(3),
+    #bezel.glow-out-in rect:nth-child(3) {
+      --f1: #161616;
+      --s1: rgba(0, 0, 0, .7);
+      --gf: drop-shadow(0 0 8px rgba(0, 0, 0, .85));
+    }
+
+    #bezel.glow-dark-out-in rect:nth-child(4),
+    #bezel.glow-dark-in-out rect:nth-child(4),
+    #bezel.glow-out-in rect:nth-child(4) {
+      --f1: #060606;
+      --s1: rgba(0, 0, 0, .85);
+      --gf: drop-shadow(0 0 8px rgba(0, 0, 0, .95));
+    }
+
+    /* ---------- Window Opening Bezel Entrance Sequence ---------- */
+    /* All bezel rects start invisible (opacity:0 scale:0) and expand one by one */
+    #stage.bezel-opening #bezel rect {
+      transform-box: view-box;
+      transform-origin: 1318px 861px;
+      will-change: transform, opacity;
+      animation-fill-mode: both;
+    }
+
+    /* 1. Outermost white bezel — first to appear, with glow */
+    #stage.bezel-opening #bezel rect:nth-child(1) {
+      animation: bezelBloomWhite 0.42s cubic-bezier(0.16, 1, 0.3, 1) 0.00s both;
+    }
+
+    /* 2. Dark silver ring */
+    #stage.bezel-opening #bezel rect:nth-child(2) {
+      animation: bezelBloom 0.38s cubic-bezier(0.16, 1, 0.3, 1) 0.08s both;
+    }
+
+    /* 3. Charcoal ring */
+    #stage.bezel-opening #bezel rect:nth-child(3) {
+      animation: bezelBloom 0.36s cubic-bezier(0.16, 1, 0.3, 1) 0.16s both;
+    }
+
+    /* 4. Near-black ring */
+    #stage.bezel-opening #bezel rect:nth-child(4) {
+      animation: bezelBloom 0.34s cubic-bezier(0.16, 1, 0.3, 1) 0.24s both;
+    }
+
+    /* 5. Innermost black screen — last ring before UI appears */
+    #stage.bezel-opening #bezel rect:nth-child(5) {
+      animation: bezelBloom 0.32s cubic-bezier(0.16, 1, 0.3, 1) 0.32s both;
+    }
+
+    /* UI elements bloom in only AFTER all bezel rings have landed (~0.64s) */
+    #stage.bezel-opening #ui1,
+    #stage.bezel-opening #toggle,
+    #stage.bezel-opening #clock {
+      animation: uiBloomIn 0.34s cubic-bezier(0.16, 1, 0.3, 1) 0.50s both;
+    }
+
+    /* Element boxes in Slide 1 and Slide 3 - Bloom on Open or Slide Entrance */
+    #stage.bezel-opening #ui1 .sq,
+    #stage.bezel-opening #ui1 .wide,
+    #stage.bezel-opening #ui1 #title,
+    #stage.bezel-opening #ui1 #ptab,
+    #stage.bezel-opening #ui1 .unit,
+    #stage.bezel-opening #ui3 .nbox,
+    #stage.bezel-opening #ui3 #prompt,
+    #stage.bezel-opening #ui3 #title3,
+    #stage.bezel-opening #ui3 #endBtn,
+    #ui1.slide-bloom .sq,
+    #ui1.slide-bloom .wide,
+    #ui1.slide-bloom #title,
+    #ui1.slide-bloom #ptab,
+    #ui1.slide-bloom .unit,
+    #ui3.slide-bloom .nbox,
+    #ui3.slide-bloom #prompt,
+    #ui3.slide-bloom #title3,
+    #ui3.slide-bloom #endBtn {
+      transform-origin: center;
+      will-change: transform, opacity;
+      animation: boxBloomIn 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+    }
+
+    /* Staggered micro-delays for Slide 1 boxes during window opening.
