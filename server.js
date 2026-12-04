@@ -540,3 +540,112 @@ app.put('/api/profile', async req => {
   return { ok: true };
 });
 
+app.post('/api/records', async (req, reply) => {
+  const sid = sidOf(req), b = req.body || {};
+  if (!b.id || !['sleep', 'activity', 'meals', 'hydration'].includes(b.type)) return reply.code(400).send({ error: 'bad record' });
+  const r = enrich(pick(b, ['id', 'type', 'start', 'at', 'dur', 'text', 'content', 'calories', 'protein', 'ml']));
+  r.date = isYmd(b.date) ? b.date : ymd(new Date());   // calendar date the 48 h timeline window starts on
+  await touch(sid);
+  await records.replaceOne({ _id: sid + ':' + r.id }, { ...r, _id: sid + ':' + r.id, profileId: sid, createdAt: new Date() }, { upsert: true });
+  return { ok: true };
+});
+
+app.delete('/api/records/:id', async req => { await records.deleteOne({ _id: sidOf(req) + ':' + req.params.id }); return { ok: true }; });
+
+// ---------- day health score: runs when the session is closed; the LLM judges each logged date, code keeps it sane ----------
+const SCORE_FMT = { type: 'object', properties: { score: { type: 'integer' }, note: { type: 'string' } }, required: ['score', 'note'] };
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+function dayTotals(rs) {
+  const t = { sleep: 0, act: 0, kcal: 0, prot: 0, ml: 0, meals: 0 };
+  for (const r of rs) {
+    if (r.type === 'sleep') t.sleep += r.dur || 0;
+    else if (r.type === 'activity') t.act += r.dur || 0;
+    else if (r.type === 'meals') { t.kcal += +r.calories || 0; t.prot += +r.protein || 0; t.meals++; }
+    else if (r.type === 'hydration') t.ml += +r.ml || 0;
+  }
+  return t;
+}
+function heuristicScore(t, p) {   // 0-100 from the numbers alone: sleep 30, activity 25, water 20, food 25
+  const kg = +p?.weight_kg || 70, sh = t.sleep / 60;
+  let s = t.sleep ? clamp(1 - Math.abs(sh - 8) / 4, 0, 1) * 30 : 0;
+  s += clamp(t.act / 30, 0, 1) * 25;
+  s += clamp(t.ml / (kg * 35), 0, 1) * 20;
+  if (t.meals) s += (t.kcal >= 1400 && t.kcal <= 3200 ? 15 : 6) + clamp(t.prot / (kg * 0.8), 0, 1) * 10;
+  return Math.round(clamp(s, 0, 100));
+}
+async function scoreModel(sid) {
+  if (process.env.SCORE_MODEL) return process.env.SCORE_MODEL;
+  const j = await fetch(OLLAMA + '/api/tags').then(r => r.json()).catch(() => ({ models: [] }));
+  const names = new Set((j.models || []).map(m => m.name));
+  const s = await sessions.findOne({ _id: sid }, { projection: { lastModel: 1 } });
+  if (s?.lastModel && names.has(s.lastModel)) return s.lastModel;
+  return (j.models || []).find(m => !/270m|embed/i.test(m.name))?.name || null;
+}
+const scoring = new Map();   // one scoring run per session at a time (window close can fire two requests)
+const scoreSession = (sid, model) => scoring.get(sid) || (p => (scoring.set(sid, p), p))(scoreRun(sid, model).finally(() => scoring.delete(sid)));
+async function scoreRun(sid, overrideModel) {
+  const [p, rs] = await Promise.all([profiles.findOne({ _id: sid }), records.find({ profileId: sid }).toArray()]);
+  console.log(`[score] session ${sid.slice(0, 8)}: ${rs.length} entries`);
+  if (!rs.length) { console.log('[score] nothing logged in this session, nothing to score'); return; }
+  const byDate = new Map();
+  for (const r of rs) { const d = dateOf(r); if (!d) continue; (byDate.get(d) || byDate.set(d, []).get(d)).push(r); }
+  const old = new Map((await dayscores.find({ profileId: sid }).toArray()).map(x => [x.date, x.sig]));
+  const model = overrideModel || await scoreModel(sid);
+  console.log(`[score] model: ${model || 'none found, using the numbers only'}; days: ${[...byDate.keys()].sort().join(', ')}`);
+  const bits = [p?.age != null && `${p.age} years`, p?.gender, p?.weight_kg && `${p.weight_kg} kg`, p?.height_cm && `${p.height_cm} cm`, p?.bmi && `BMI ${p.bmi}`].filter(Boolean).join(', ') || 'not provided';
+  for (const [date, list] of [...byDate].sort().slice(-31)) {
+    const sig = list.map(r => r.id).sort().join(',');
+    if (old.get(date) === sig) continue;                                   // unchanged since last scoring
+    const t = dayTotals(list), h = heuristicScore(t, p);
+    let score = h, note = '';
+    if (model) {
+      try {
+        const details = list.map(r => {
+          if (r.type === 'sleep') return `Sleep: ${dur(r.dur || 0)}`;
+          if (r.type === 'activity') return `Activity: ${r.text || 'workout'} (${dur(r.dur || 0)})`;
+          if (r.type === 'meals') return `Meal: ${r.content || 'food'}${r.calories ? ` (${r.calories} kcal, ${r.protein || 0}g protein)` : ''}`;
+          if (r.type === 'hydration') return `Hydration: ${r.ml || 0}ml`;
+          return null;
+        }).filter(Boolean).slice(0, 15).join('; ');
+
+        const body = {
+          model,
+          stream: false,
+          think: false,
+          keep_alive: '10m',
+          format: SCORE_FMT,
+          options: { temperature: 0.2, num_ctx: 4096, num_predict: 200 },
+          messages: [
+            {
+              role: 'system',
+              content: 'You rate how healthy a logged day was on a 0-100 scale (100 = optimal, 0 = very unhealthy). Output JSON {"score": <integer 0-100>, "note": "<short explanation>"}. Use 0-100 (not 1-10). Judge the numbers and activities given. Good guidelines: 7-9 h sleep, 30+ min exercise/active movement, water ~35 ml/kg, balanced nutritious meals with protein. Consider sedentary work vs active workout, and respect medical conditions/injuries. Note is max 16 plain words naming key strength or fix.'
+            },
+            {
+              role: 'user',
+              content: `PROFILE: ${bits}${p?.conditions?.trim() ? '. Conditions: ' + p.conditions.trim() : ''}\nTOTALS for ${date}: sleep ${dur(t.sleep)}, activity ${dur(t.act)}, meals ${t.meals} (${t.kcal} kcal, ${t.prot} g protein), water ${t.ml} ml.\nTIMELINE ENTRIES: ${details || 'None'}`
+            }
+          ]
+        };
+
+        const res = await fetch(OLLAMA + '/api/chat', {
+          method: 'POST',
+          headers: JSONH,
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(60000)
+        });
+        if (!res.ok) throw new Error(`Ollama HTTP ${res.status}`);
+        const j = await res.json();
+        if (j.error) throw new Error(j.error);
+        const raw = j.message?.content || j.message?.thinking || '';
+        const jsonMatch = raw.match(/\{[\s\S]*\}/);
+        const o = jsonMatch ? JSON.parse(jsonMatch[0]) : {};
+        if (Number.isFinite(+o.score)) {
+          let l = +o.score;
+          if (l <= 10 && h >= 30) l = l * 10;
+          l = clamp(Math.round(l), 0, 100);
+          score = Math.abs(l - h) > 40 ? Math.round((l + h) / 2) : Math.round(0.7 * l + 0.3 * h);
+        } else {
+          console.error('[score]', date, 'model gave no score');
+        }
+        note = String(o.note || '').slice(0, 140);
+      } catch (e) {
