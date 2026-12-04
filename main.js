@@ -76,3 +76,81 @@ async function startServer() {
     if (!quitting) {
       dialog.showErrorBox('GymCare server stopped', serverLog.trim() || 'Exit code ' + code);
       app.quit();
+    }
+  });
+  for (let i = 0; i < 80; i++) {                          // wait up to 20 s for the port
+    if (await portOpen(PORT)) return;
+    await new Promise(r => setTimeout(r, 250));
+  }
+  throw new Error('The server did not start.\n\n' + (serverLog.trim() || 'No output. Is MongoDB running?'));
+}
+
+// one window only
+if (!app.requestSingleInstanceLock()) app.quit();
+app.on('second-instance', () => {
+  if (win) {
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+    win.webContents.send('win-show');
+  }
+});
+app.on('before-quit', () => {
+  quitting = true;
+  if (server) server.kill();
+});
+
+app.whenReady().then(async () => {
+  try { await startServer(); }
+  catch (e) { dialog.showErrorBox('GymCare could not start', e.message); return app.quit(); }
+  // Wait a small tick on Linux for the window manager to bind the alpha channel
+  setTimeout(createWindow, 20);
+});
+
+// ---------- Studio window: same frameless + transparent look as the main window ----------
+let studioWin = null;
+
+function openStudio() {
+  if (studioWin && !studioWin.isDestroyed()) {
+    if (studioWin.isMinimized()) studioWin.restore();
+    studioWin.show();
+    studioWin.focus();
+    return studioWin;
+  }
+  studioWin = new BrowserWindow({
+    title: 'GymAI Studio',
+    icon: join(here, 'public', 'GC_logo.svg'),
+    width: 1280,
+    height: 800,
+    useContentSize: true,
+    frame: false,
+    transparent: true,
+    hasShadow: false,
+    backgroundColor: '#00000000',
+    show: false,
+    autoHideMenuBar: true,
+    webPreferences: {
+      nodeIntegration: true,
+      contextIsolation: false
+    }
+  });
+  studioWin.removeMenu();
+  studioWin.once('ready-to-show', () => { studioWin.maximize(); studioWin.show(); studioWin.focus(); });
+  studioWin.loadURL('http://127.0.0.1:' + PORT + '/studio');
+  // tell the page when it is maximized so the bezel can fill the window edge to edge
+  const sendMax = () => { if (studioWin && !studioWin.isDestroyed()) studioWin.webContents.send('studio-max', studioWin.isMaximized()); };
+  studioWin.on('maximize', sendMax);
+  studioWin.on('unmaximize', sendMax);
+  studioWin.webContents.on('did-finish-load', sendMax);
+  studioWin.on('closed', () => { studioWin = null; });
+  return studioWin;
+}
+
+// window buttons inside studio.html (min / max / close)
+ipcMain.on('studio-win', (e, action) => {
+  const w = BrowserWindow.fromWebContents(e.sender);
+  if (!w || w.isDestroyed()) return;
+  if (action === 'min') w.minimize();
+  else if (action === 'max') { if (w.isMaximized()) w.unmaximize(); else w.maximize(); }
+  else if (action === 'close') w.close();
+});
