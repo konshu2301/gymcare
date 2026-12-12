@@ -21,3 +21,8 @@ model/
 *.db
 *.sqlite
 data/
+
+gcp/.env
+.env*
+!.env.example
+!gcp/.env.example

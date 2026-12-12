@@ -4,14 +4,34 @@ This Cloud Run service is the cloud data/auth foundation for the desktop version
 
 The existing Electron UI and local MongoDB API are not switched to this service yet. Do not treat this as a completed migration or deploy it for real health data until the desktop client is integrated and the security review is complete.
 
-## Deploy
+## Quick setup
+
+1. Install and log in: `gcloud auth login`, `firebase login`.
+2. `cp gcp/.env.example gcp/.env` and set `PROJECT_ID` (billing must be enabled on the project).
+3. `bash gcp/setup.sh`. It enables the APIs, creates Firestore in `asia-south1` (Mumbai), deploys rules and indexes, turns on the 3-day TTL policies and point-in-time recovery, builds and deploys Cloud Run, and prints the service URL.
+4. Firebase console, Authentication, Sign-in method: enable Email/Password.
+5. Optional: register the desktop app in Firebase App Check, then set `REQUIRE_APP_CHECK=true` in `gcp/.env` and re-run the script.
+
+No credentials live in the repo or the image. The service uses its Cloud Run service account. Only `gcp/.env` (git-ignored) holds your project id.
+
+Health data: before real users, review India's DPDP Act duties (consent notice, purpose limits, deletion on request). `GET /v1/me/export` and `DELETE /v1/me` exist to support access and erasure requests.
+
+Settings (environment variables on Cloud Run): `CORS_ORIGINS`, `REQUIRE_APP_CHECK`, `RATE_LIMIT_PER_MINUTE` (per IP, default 120), `MAX_RECORDS_PER_USER` (default 10000).
+
+Other endpoints: `GET /v1/me/export` (all user data), `DELETE /v1/me` (needs a login from the last 5 minutes; removes data and the Firebase account), `GET /v1/threads/:id/messages?limit=&before=` (newest first window, page back with `before`).
+
+Run the tests with `npm test` from the repo root or `gcp/`. The API code is `gcp/gcp-api.js`.
+
+## Manual steps (what the script automates)
+
+### Deploy
 
 1. Create/select a Google Cloud project, attach a billing account, and add Firebase to that project in the Firebase console. Enable Email/Password under **Authentication → Sign-in method**. The project needs billing enabled even if usage stays within free quotas.
 2. Authenticate the CLIs and set project/region:
 
    ```sh
    export PROJECT_ID="your-gcp-project-id"
-   export REGION="us-central1"
+   export REGION="asia-south1"
    gcloud auth login
    firebase login
    gcloud config set project "$PROJECT_ID"

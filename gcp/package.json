@@ -4,7 +4,15 @@
   "type": "module",
   "dependencies": {
     "@fastify/cors": "^11.3.0",
+    "@fastify/rate-limit": "^11.3.0",
     "fastify": "^5.12.9",
     "firebase-admin": "^14.6.0"
+  },
+  "scripts": {
+    "start": "node gcp-api.js",
+    "test": "node --test test/"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }

@@ -10,4 +10,4 @@ steps:
 images:
   - ${_REGION}-docker.pkg.dev/$PROJECT_ID/gymcare/gymcare-api
 substitutions:
-  _REGION: us-central1
+  _REGION: asia-south1
