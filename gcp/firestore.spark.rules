@@ -1,0 +1,96 @@
+rules_version = '2';
+// GymCare, no-server (Firebase free plan) mode: the desktop app talks to Firestore directly,
+// so these rules ARE the backend. Each user can touch only users/{their uid}/..., and every write is
+// shape-checked: allowed fields, types, ranges and sizes, server-set timestamps, 3-day chat expiry.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function owner(uid) { return request.auth != null && request.auth.uid == uid; }
+    function isNum(d, k, max) { return !(k in d) || d[k] == null || (d[k] is number && d[k] > 0 && d[k] <= max); }
+    function isStr(d, k, max) { return !(k in d) || d[k] == null || (d[k] is string && d[k].size() <= max); }
+    function nonNeg(d, k) { return !(k in d) || (d[k] is number && d[k] >= 0); }
+    function dateOk(v) { return v is string && v.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'); }
+    function expiryOk(d) { return !('expiresAt' in d) || (d.expiresAt is timestamp && d.expiresAt <= request.time + duration.value(4, 'd')); }
+
+    function validProfile(d) {
+      return d.keys().hasOnly(['age', 'gender', 'weight_kg', 'height_cm', 'conditions', 'medical_history', 'bmi', 'updatedAt'])
+        && isNum(d, 'age', 120) && isNum(d, 'weight_kg', 700) && isNum(d, 'height_cm', 300)
+        && isNum(d, 'bmi', 1000)
+        && isStr(d, 'gender', 4000) && isStr(d, 'conditions', 4000) && isStr(d, 'medical_history', 4000)
+        && d.updatedAt == request.time;
+    }
+
+    function validRecord(d, id) {
+      return d.keys().hasOnly(['id', 'type', 'date', 'createdAt', 'updatedAt', 'start', 'at', 'dur', 'text', 'content', 'calories', 'protein', 'ml'])
+        && d.id == id
+        && d.type in ['sleep', 'activity', 'meals', 'hydration']
+        && dateOk(d.date)
+        && d.createdAt is timestamp && d.createdAt <= request.time
+        && d.updatedAt == request.time
+        && nonNeg(d, 'start') && nonNeg(d, 'at') && nonNeg(d, 'dur')
+        && nonNeg(d, 'calories') && nonNeg(d, 'protein') && nonNeg(d, 'ml')
+        && (!('text' in d) || (d.text is string && d.text.size() <= 20000))
+        && (!('content' in d) || (d.content is string && d.content.size() <= 20000));
+    }
+
+    function validScore(d, date) {
+      return d.keys().hasOnly(['date', 'score', 'note', 'sig', 'updatedAt'])
+        && d.date == date && dateOk(date)
+        && d.score is int && d.score >= 0 && d.score <= 100
+        && d.note is string && d.note.size() <= 4000
+        && d.sig is string && d.sig.size() <= 2000
+        && d.updatedAt == request.time;
+    }
+
+    function validThread(d) {
+      return d.keys().hasOnly(['title', 'date', 'model', 'saved', 'createdAt', 'updatedAt', 'expiresAt'])
+        && d.title is string && d.title.size() <= 60
+        && (d.date == null || dateOk(d.date))
+        && (d.model == null || (d.model is string && d.model.size() <= 120))
+        && d.saved is bool
+        && d.createdAt is timestamp && d.createdAt <= request.time
+        && d.updatedAt == request.time
+        // unsaved chats must carry a near expiry (the TTL policy deletes them); saved chats carry none
+        && ((d.saved == true && !('expiresAt' in d)) || (d.saved == false && 'expiresAt' in d && expiryOk(d)));
+    }
+
+    function validMessage(d) {
+      return d.keys().hasOnly(['role', 'content', 'createdAt', 'attachments', 'expiresAt'])
+        && d.role in ['user', 'assistant']
+        && d.content is string && d.content.size() > 0 && d.content.size() <= 20000
+        && d.createdAt is timestamp && d.createdAt <= request.time + duration.value(5, 's')
+        && (!('attachments' in d) || (d.attachments is list && d.attachments.size() <= 10))
+        && expiryOk(d);
+    }
+
+    match /users/{uid} {
+      match /profile/{doc} {
+        allow read, delete: if owner(uid);
+        allow create, update: if owner(uid) && doc == 'current' && validProfile(request.resource.data);
+      }
+
+      match /records/{id} {
+        allow read, delete: if owner(uid);
+        allow create, update: if owner(uid) && validRecord(request.resource.data, id);
+      }
+
+      match /scores/{date} {
+        allow read, delete: if owner(uid);
+        allow create, update: if owner(uid) && validScore(request.resource.data, date);
+      }
+
+      match /threads/{tid} {
+        allow read, delete: if owner(uid);
+        allow create, update: if owner(uid) && validThread(request.resource.data);
+
+        match /messages/{mid} {
+          allow read, delete: if owner(uid);
+          allow create: if owner(uid) && validMessage(request.resource.data);
+          // the only edit: dropping the expiry when a chat is saved
+          allow update: if owner(uid) && validMessage(request.resource.data)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['expiresAt']);
+        }
+      }
+    }
+  }
+}

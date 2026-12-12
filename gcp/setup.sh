@@ -3,9 +3,12 @@
 #
 #   bash gcp/setup.sh
 #
-# It installs missing CLIs, logs you in, creates the project, links billing, adds Firebase,
-# turns on Email/Password sign-in, creates Firestore (Mumbai by default) with rules, indexes,
-# TTL and backups, then builds and deploys the API to Cloud Run.
+# Two modes (MODE in gcp/.env, auto-picked if unset):
+#   full  = billing account linked: Firestore + Auth + Cloud Run API server (strongest, uses gcp-api.js)
+#   spark = NO billing account needed: Firestore + Auth only, free Firebase plan. The desktop app talks to
+#           Firestore directly and gcp/firestore.spark.rules enforce per-user access and data shape.
+# It installs missing CLIs, logs you in, creates the project, adds Firebase, turns on Email/Password
+# sign-in and creates Firestore (Mumbai by default). In full mode it also builds and deploys the API.
 # The only things you type: your Google logins (browser opens) and, if asked, a project id / billing account.
 # Optional settings live in gcp/.env (copy gcp/.env.example). Nothing secret is written to the repo.
 set -euo pipefail
@@ -74,30 +77,38 @@ fi
 gcloud config set project "$PROJECT_ID" >/dev/null
 
 # ---------------------------------------------------------------- 4. billing
-step "4/10 billing (Cloud Run, Cloud Build and Firestore need it; free quotas still apply)"
-if [ "$(gcloud billing projects describe "$PROJECT_ID" --format='value(billingEnabled)' 2>/dev/null)" != "True" ]; then
+step "4/10 billing (only needed for full mode)"
+MODE="${MODE:-}"
+if [ "$MODE" = spark ]; then
+  echo "MODE=spark: skipping billing (free Firebase plan, no server)"
+elif [ "$(gcloud billing projects describe "$PROJECT_ID" --format='value(billingEnabled)' 2>/dev/null)" = "True" ]; then
+  echo "billing already enabled"; MODE=full
+else
   if [ -z "${BILLING_ACCOUNT:-}" ]; then
     mapfile -t accounts < <(gcloud billing accounts list --filter=open=true --format='value(name)' 2>/dev/null)
     if [ "${#accounts[@]}" -eq 1 ]; then BILLING_ACCOUNT="${accounts[0]##*/}"
-    else
-      gcloud billing accounts list --filter=open=true 2>/dev/null || true
-      ask BILLING_ACCOUNT "Billing account id (create one at console.cloud.google.com/billing if the list is empty):"
+    elif [ "${#accounts[@]}" -gt 1 ]; then
+      gcloud billing accounts list --filter=open=true
+      ask BILLING_ACCOUNT "Billing account id:"
     fi
   fi
-  remember BILLING_ACCOUNT
-  gcloud billing projects link "$PROJECT_ID" --billing-account="$BILLING_ACCOUNT"
-else
-  echo "billing already enabled"
-  BILLING_ACCOUNT="${BILLING_ACCOUNT:-}"
+  if [ -n "${BILLING_ACCOUNT:-}" ]; then
+    gcloud billing projects link "$PROJECT_ID" --billing-account="$BILLING_ACCOUNT"; MODE=full
+  elif [ "$MODE" = full ]; then
+    die "MODE=full needs a billing account, and none was found. Use MODE=spark instead."
+  else
+    echo "no billing account found: continuing in spark mode (free plan, no server)"; MODE=spark
+  fi
 fi
+remember MODE
+[ -z "${BILLING_ACCOUNT:-}" ] || remember BILLING_ACCOUNT
 
 # ---------------------------------------------------------------- 5. APIs + Firebase + Auth
 step "5/10 APIs"
-gcloud services enable \
-  run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com \
-  firestore.googleapis.com identitytoolkit.googleapis.com firebase.googleapis.com \
-  firebaseappcheck.googleapis.com cloudresourcemanager.googleapis.com billingbudgets.googleapis.com \
-  --project="$PROJECT_ID"
+APIS="firestore.googleapis.com identitytoolkit.googleapis.com firebase.googleapis.com cloudresourcemanager.googleapis.com"
+[ "$MODE" = full ] && APIS="$APIS run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com firebaseappcheck.googleapis.com billingbudgets.googleapis.com"
+# shellcheck disable=SC2086
+gcloud services enable $APIS --project="$PROJECT_ID"
 
 step "6/10 Firebase + Email/Password sign-in + web app config"
 "${FIREBASE[@]}" projects:addfirebase "$PROJECT_ID" >/dev/null 2>&1 && echo "Firebase added" || echo "Firebase already on this project"
@@ -117,15 +128,17 @@ if [ -n "$APP_ID" ]; then
 fi
 
 # ---------------------------------------------------------------- 6. Firestore
-step "7/10 Firestore ($REGION), rules, indexes, 3-day TTL, point-in-time recovery"
+step "7/10 Firestore ($REGION), rules, indexes, 3-day TTL"
 gcloud firestore databases describe --project="$PROJECT_ID" >/dev/null 2>&1 || \
   gcloud firestore databases create --location="$REGION" --type=firestore-native --project="$PROJECT_ID"
-"${FIREBASE[@]}" deploy --only firestore:rules,firestore:indexes --project="$PROJECT_ID"
+if [ "$MODE" = full ]; then CONFIG=firebase.json; else CONFIG=firebase.spark.json; fi   # spark rules let the signed-in owner write, with strict checks
+"${FIREBASE[@]}" deploy --only firestore:rules,firestore:indexes --config "$CONFIG" --project="$PROJECT_ID"
 for group in threads messages; do
   gcloud firestore fields ttls update expiresAt --collection-group="$group" --enable-ttl --project="$PROJECT_ID" --async || true
 done
-gcloud firestore databases update --enable-pitr --project="$PROJECT_ID" || echo "could not enable PITR now; retry later"
+[ "$MODE" = full ] && { gcloud firestore databases update --enable-pitr --project="$PROJECT_ID" || echo "could not enable point-in-time recovery now; retry later"; }
 
+if [ "$MODE" = full ]; then
 # ---------------------------------------------------------------- 7. identity + registry
 step "8/10 service account, registry, permissions"
 SA="gymcare-api@${PROJECT_ID}.iam.gserviceaccount.com"
@@ -165,3 +178,8 @@ remember API_URL
 curl -fsS "$API_URL/healthz" && echo
 printf '\nDONE\n  API:    %s\n  Config: gcp/firebase-web-config.json (for the desktop client login)\n  Budget: alerts only, they do not stop charges\n' "$API_URL"
 printf 'Later: set REQUIRE_APP_CHECK=true in gcp/.env once the client sends App Check tokens, then re-run this script.\n'
+else
+  step "8-10/10 skipped (spark mode has no server)"
+  printf '\nDONE (spark mode, no billing)\n  Project: %s\n  Config:  gcp/firebase-web-config.json (for the desktop client login)\n  Rules:   gcp/firestore.spark.rules\n' "$PROJECT_ID"
+  printf 'Limits: Firebase free-plan quotas apply (daily reads/writes, 1 GiB). No server-side rate limit or record cap; later, add billing and re-run with MODE=full.\n'
+fi

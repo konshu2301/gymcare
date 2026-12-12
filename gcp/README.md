@@ -10,7 +10,9 @@ One command does everything: `bash gcp/setup.sh`.
 
 It installs the Google Cloud CLI if missing (into `~/google-cloud-sdk`), opens browser logins for `gcloud` and `firebase`, creates the project, links billing, adds Firebase, turns on Email/Password sign-in, creates Firestore in `asia-south1` (Mumbai) with deny-all rules, indexes, 3-day TTL and point-in-time recovery, builds and deploys Cloud Run, sets a budget alert, and checks `/healthz`. It saves the client login config to `gcp/firebase-web-config.json`.
 
-It asks only for what is missing: a project id and a billing account. Pre-fill them (and other options) in `gcp/.env` (copy `gcp/.env.example`). Safe to re-run; finished steps are skipped.
+**No billing account? That works.** The script falls back to `spark` mode: Firestore + Email/Password sign-in on the free Firebase plan, no Cloud Run. The desktop app then talks to Firestore directly and `gcp/firestore.spark.rules` is the security layer (owner-only access, field/type/range/size checks, 3-day chat expiry). Trade-offs: free-plan daily quotas apply, and there is no server-side rate limit, record cap, export or account-deletion endpoint (the client does those). Add billing later and re-run with `MODE=full` to deploy the API.
+
+It asks only for what is missing: a project id (and a billing account in full mode). Pre-fill them (and other options) in `gcp/.env` (copy `gcp/.env.example`). Safe to re-run; finished steps are skipped.
 
 No credentials live in the repo or the image. The service uses its Cloud Run service account. Only `gcp/.env` (git-ignored) holds your project id.
 
