@@ -12,7 +12,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 function readEnv() {
   const out = {};
   try {
-    for (const line of readFileSync(join(here, 'gcp', '.env'), 'utf8').split('\n')) {
+    for (const line of readFileSync(join(here, 'firebase', '.env'), 'utf8').split('\n')) {
       const m = line.match(/^\s*([A-Z_]+)\s*=\s*(.*?)\s*$/);
       if (m) out[m[1]] = m[2].replace(/^['"]|['"]$/g, '');
     }
@@ -22,7 +22,7 @@ function readEnv() {
 const ENV = readEnv();
 const CLIENT_ID = process.env.CLIENT_ID || ENV.CLIENT_ID || '';
 const CLIENT_SECRET = process.env.CLIENT_SECRET || ENV.CLIENT_SECRET || '';   // a desktop-app secret is not confidential by Google's design
-const API_KEY = (() => { try { return JSON.parse(readFileSync(join(here, 'gcp', 'firebase-web-config.json'), 'utf8')).apiKey || ''; } catch { return ''; } })();
+const API_KEY = (() => { try { return JSON.parse(readFileSync(join(here, 'firebase', 'firebase-web-config.json'), 'utf8')).apiKey || ''; } catch { return ''; } })();
 
 export const configured = () => !!(CLIENT_ID && CLIENT_SECRET && API_KEY);
 
@@ -88,7 +88,7 @@ function waitForCode(srv, state) {
 }
 
 export async function signIn() {
-  if (!configured()) throw new Error('Sign-in is not configured: gcp/.env needs CLIENT_ID and CLIENT_SECRET, and gcp/firebase-web-config.json must exist.');
+  if (!configured()) throw new Error('Sign-in is not configured: firebase/.env needs CLIENT_ID and CLIENT_SECRET, and firebase/firebase-web-config.json must exist.');
   if (busy) throw new Error('Sign-in is already in progress.');
   busy = true;
   const srv = http.createServer();

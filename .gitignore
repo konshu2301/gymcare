@@ -22,9 +22,9 @@ model/
 *.sqlite
 data/
 
-gcp/.env
+firebase/.env
 .env*
 !.env.example
-!gcp/.env.example
+!firebase/.env.example
 
 .gymcare-launch.log

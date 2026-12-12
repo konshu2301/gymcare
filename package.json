@@ -7,7 +7,7 @@
   "scripts": {
     "desktop": "electron main.js --no-sandbox",
     "app": "./gymcare.sh",
-    "test": "npm --prefix gcp run test:rules"
+    "test": "npm --prefix firebase run test:rules"
   },
   "devDependencies": {
     "electron": "^44.5.1"

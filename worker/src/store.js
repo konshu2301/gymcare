@@ -1,4 +1,4 @@
-// Firestore REST, acting as the signed-in user (their ID token), so gcp/firestore.spark.rules stay the real guard.
+// Firestore REST, acting as the signed-in user (their ID token), so firebase/firestore.spark.rules stay the real guard.
 // Same document shapes as store-firestore.js; no MongoDB, no sessions: every account is one permanent user.
 export function createStore({ projectId, token, uid, member = '' }) {
   const root = `projects/${projectId}/databases/(default)/documents`;

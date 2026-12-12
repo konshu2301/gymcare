@@ -1,6 +1,6 @@
 {
   "firestore": {
-    "rules": "gcp/firestore.spark.rules",
-    "indexes": "gcp/firestore.indexes.json"
+    "rules": "firebase/firestore.spark.rules",
+    "indexes": "firebase/firestore.indexes.json"
   }
 }
