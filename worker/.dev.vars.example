@@ -1,0 +1,5 @@
+# copy to .dev.vars for `npm run dev` (never commit .dev.vars)
+LITELLM_API_KEY=sk-your-litellm-key
+# only if the tunnel hostname sits behind Cloudflare Access:
+# CF_ACCESS_CLIENT_ID=
+# CF_ACCESS_CLIENT_SECRET=

@@ -1,9 +1,8 @@
-import { app, BrowserWindow, ipcMain, dialog, session } from 'electron';
-import { randomBytes } from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { app, BrowserWindow, ipcMain, net, session } from 'electron';
+import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
-import net from 'node:net';
+import { dirname, join, normalize, extname, sep } from 'node:path';
+import * as gauth from './desktop-auth.js';
 
 // Prevent EIO and EPIPE crashes when running without a terminal or when detached
 for (const stream of [process.stdout, process.stderr]) {
@@ -21,10 +20,7 @@ process.on('uncaughtException', err => {
 });
 
 const here = dirname(fileURLToPath(import.meta.url));
-const PORT = +process.env.PORT || 3000;
-// random per-launch secret: the server only accepts API calls that carry it (set as a cookie in our own session)
-const API_TOKEN = randomBytes(32).toString('hex');
-let tokenActive = false;
+let quitting = false;
 
 // Set desktop application identity for Linux window managers
 app.setName('GymCare');
@@ -46,49 +42,50 @@ app.commandLine.appendSwitch('dns-result-order', 'ipv4first');
 // app.disableHardwareAcceleration();
 
 let win;
+// The window runs against the hosted Cloudflare Worker. GYMCARE_REMOTE can point it at another Worker (plain https origins only, so tokens never go out over http).
+const DEFAULT_ORIGIN = 'https://gymcare.gymcare.workers.dev';
+const pickOrigin = v => { const m = /^https:\/\/[^/\s]+$/.exec(String(v || '').trim().replace(/\/+$/, '')); return m ? m[0] : ''; };
+const ORIGIN = pickOrigin(process.env.GYMCARE_REMOTE) || DEFAULT_ORIGIN;
+const backToLogin = () => { if (win && !win.isDestroyed()) win.loadURL(ORIGIN + '/login'); };
 
-// ---------- background server: started with the app, stopped when the app quits ----------
-let server = null, serverLog = '', quitting = false;
+// ---------- local UI: the pages ship with this app; only /api/* goes to the Worker ----------
+// The page keeps the Worker's https origin, so the login cookie and the API calls work unchanged.
+const TYPES = { '.html': 'text/html; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.png': 'image/png' };
+const CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
-const portOpen = port => new Promise(res => {
-  const s = net.connect(port, '127.0.0.1');
-  s.once('connect', () => { s.destroy(); res(true); });
-  s.once('error', () => { s.destroy(); res(false); });
-});
+function serveLocalUi(origin, publicDir) {
+  session.defaultSession.protocol.handle('https', async request => {
+    const url = new URL(request.url);
+    // the API (and any other site) goes out to the network as usual
+    if (url.origin !== origin || url.pathname.startsWith('/api/'))
+      return net.fetch(request, { bypassCustomProtocolHandlers: true });
 
-async function startServer() {
-  if (await portOpen(PORT)) return;                       // already running (e.g. started by hand): just use it
-
-  // Ensure local dependencies (MongoDB & Ollama) are active if stopped
-  if (!(await portOpen(27017))) {
-    try { spawn('systemctl', ['start', 'mongod'], { stdio: 'ignore' }); } catch {}
-  }
-  if (!(await portOpen(11434))) {
-    try { spawn('systemctl', ['start', 'ollama'], { stdio: 'ignore' }); } catch {}
-  }
-
-  tokenActive = true;
-  // Electron's own Node runs server.js, so a separate `node` install is not needed
-  server = spawn(process.execPath, [join(here, 'server.js')], {
-    cwd: here, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', PORT: String(PORT), GYMCARE_TOKEN: API_TOKEN }
+    let path = url.pathname.replace(/^\/public\//, '/');
+    if (path === '/' || path === '/login') path = '/index.html';
+    const file = normalize(join(publicDir, path));
+    if (!file.startsWith(publicDir + sep)) return new Response('not found', { status: 404 });
+    try {
+      return new Response(await readFile(file), { headers: {
+        'Content-Type': TYPES[extname(file)] || 'application/octet-stream',
+        'Content-Security-Policy': CSP, 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store'
+      } });
+    } catch { return new Response('not found', { status: 404 }); }
   });
-  const keep = d => { serverLog = (serverLog + d).slice(-1500); };
-  server.stdout.on('data', keep);
-  server.stderr.on('data', keep);
-  server.on('exit', code => {
-    server = null;
-    if (!quitting) {
-      dialog.showErrorBox('GymCare server stopped', serverLog.trim() || 'Exit code ' + code);
-      app.quit();
-    }
-  });
-  for (let i = 0; i < 80; i++) {                          // wait up to 20 s for the port
-    if (await portOpen(PORT)) return;
-    await new Promise(r => setTimeout(r, 250));
-  }
-  throw new Error('The server did not start.\n\n' + (serverLog.trim() || 'No output. Is MongoDB running?'));
 }
+
+// ---------- sign-in lock: the page asks, this process talks to Google and Firebase ----------
+ipcMain.on('auth-login', async e => {
+  try {
+    await gauth.signIn();
+    await gauth.applyCookie(ORIGIN);
+    gauth.watch(ORIGIN, backToLogin);
+    e.sender.send('auth-state', { status: 'ok' });
+    if (win && !win.isDestroyed()) win.loadURL(ORIGIN + '/');
+  } catch (err) {
+    if (!e.sender.isDestroyed()) e.sender.send('auth-state', { status: 'error', message: String(err.message || err) });
+  }
+});
+ipcMain.on('auth-logout', async () => { await gauth.signOut(ORIGIN); backToLogin(); });
 
 // one window only
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -102,77 +99,20 @@ app.on('second-instance', () => {
 });
 app.on('before-quit', () => {
   quitting = true;
-  if (server) server.kill();
 });
 
 app.whenReady().then(async () => {
-  try { await startServer(); }
-  catch (e) { dialog.showErrorBox('GymCare could not start', e.message); return app.quit(); }
-  if (tokenActive) {
-    await session.defaultSession.cookies.set({ url: 'http://127.0.0.1:' + PORT, name: 'gc_token', value: API_TOKEN, httpOnly: true, sameSite: 'strict' });
-  }
+  serveLocalUi(ORIGIN, join(here, 'public'));   // UI from this computer, API from the Worker
+  // remembered account: sign in silently so the lock screen only shows when there is no valid login
+  try { if (await gauth.restore()) { await gauth.applyCookie(ORIGIN); gauth.watch(ORIGIN, backToLogin); } } catch { }
   // Wait a small tick on Linux for the window manager to bind the alpha channel
   setTimeout(createWindow, 20);
 });
 
-// ---------- Studio window: same frameless + transparent look as the main window ----------
-let studioWin = null;
-
-function openStudio() {
-  if (studioWin && !studioWin.isDestroyed()) {
-    if (studioWin.isMinimized()) studioWin.restore();
-    studioWin.show();
-    studioWin.focus();
-    return studioWin;
-  }
-  studioWin = new BrowserWindow({
-    title: 'GymAI Studio',
-    icon: join(here, 'public', 'GC_logo.svg'),
-    width: 1280,
-    height: 800,
-    useContentSize: true,
-    frame: false,
-    transparent: true,
-    hasShadow: false,
-    backgroundColor: '#00000000',
-    show: false,
-    autoHideMenuBar: true,
-    webPreferences: {
-      preload: join(here, 'preload.cjs'),
-      nodeIntegration: false,
-      contextIsolation: true,
-      sandbox: true
-    }
-  });
-  studioWin.removeMenu();
-  studioWin.once('ready-to-show', () => { studioWin.maximize(); studioWin.show(); studioWin.focus(); });
-  studioWin.loadURL('http://127.0.0.1:' + PORT + '/studio');
-  // tell the page when it is maximized so the bezel can fill the window edge to edge
-  const sendMax = () => { if (studioWin && !studioWin.isDestroyed()) studioWin.webContents.send('studio-max', studioWin.isMaximized()); };
-  studioWin.on('maximize', sendMax);
-  studioWin.on('unmaximize', sendMax);
-  studioWin.webContents.on('did-finish-load', sendMax);
-  studioWin.on('closed', () => { studioWin = null; });
-  return studioWin;
-}
-
-// window buttons inside studio.html (min / max / close)
-ipcMain.on('studio-win', (e, action) => {
-  const w = BrowserWindow.fromWebContents(e.sender);
-  if (!w || w.isDestroyed()) return;
-  if (action === 'min') w.minimize();
-  else if (action === 'max') { if (w.isMaximized()) w.unmaximize(); else w.maximize(); }
-  else if (action === 'close') w.close();
-});
-
-// any window.open('/studio') from any page opens the frameless studio window instead of Electron's framed default
+// the app never needs to leave its own origin, and never opens extra windows
 app.on('web-contents-created', (_, wc) => {
-  // the app never needs to leave its own local origin
-  wc.on('will-navigate', (e, url) => { if (!url.startsWith('http://127.0.0.1:' + PORT)) e.preventDefault(); });
-  wc.setWindowOpenHandler(({ url }) => {
-    if (/\/studio(\/|\?|#|$)/.test(url)) openStudio();
-    return { action: 'deny' };
-  });
+  wc.on('will-navigate', (e, url) => { if (!url.startsWith(ORIGIN)) e.preventDefault(); });
+  wc.setWindowOpenHandler(() => ({ action: 'deny' }));
 });
 
 function createWindow() {
@@ -202,7 +142,12 @@ function createWindow() {
     win.webContents.send('win-show');
   });
 
-  win.loadURL('http://127.0.0.1:' + PORT);
+  win.loadURL(ORIGIN);
+
+  // Ctrl+Shift+L signs out and returns to the lock screen
+  win.webContents.on('before-input-event', (ev, input) => {
+    if (input.type === 'keyDown' && input.control && input.shift && String(input.key).toLowerCase() === 'l') { ev.preventDefault(); gauth.signOut(ORIGIN).then(backToLogin); }
+  });
 
   win.webContents.on('render-process-gone', (event, details) => {
     console.error('Renderer process gone:', details);
@@ -216,7 +161,7 @@ function createWindow() {
   win.webContents.on('did-fail-load', (event, errorCode) => {
     if (errorCode === -102 || errorCode === -105 || errorCode === -106) {
       setTimeout(() => {
-        if (!win.isDestroyed()) win.loadURL('http://127.0.0.1:' + PORT);
+        if (!win.isDestroyed()) win.loadURL(ORIGIN);
       }, 500);
     }
   });
@@ -235,7 +180,6 @@ function createWindow() {
   });
   ipcMain.on('save-done', () => {
     closing = true;
-    if (studioWin && !studioWin.isDestroyed()) studioWin.close();
     if (win && !win.isDestroyed()) win.close();
   });
 

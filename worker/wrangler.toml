@@ -1,0 +1,26 @@
+name = "gymcare"
+main = "src/index.js"
+compatibility_date = "2026-06-01"
+
+# API only: the UI ships with the desktop app (../local-ui.js)
+
+[vars]
+FIREBASE_PROJECT_ID = "gymcare-gcp"
+LITELLM_URL = "https://route-hiking-thank-wants.trycloudflare.com"   # your Cloudflare Tunnel hostname for LiteLLM (no trailing slash)
+RATE_LIMIT_PER_MINUTE = "120"      # all /api requests per user per minute (same default as gcp-api.js)
+CHAT_RATE_PER_MINUTE = "30"        # chat requests per user per minute
+MAX_RECORDS_PER_USER = "10000"
+# SCORE_MODEL = ""   # optional: model used for day scoring
+# TIP_MODEL = ""     # optional: model used for tips
+
+# Secret (not stored here):  npx wrangler secret put LITELLM_API_KEY
+
+# Hard, global per-user cap (free). Remove if your wrangler rejects it.
+[[ratelimits]]
+name = "RL"
+namespace_id = "1001"
+simple = { limit = 120, period = 60 }
+
+[[kv_namespaces]]
+binding = "CONFIG"
+id = "689b02a894ec44e6bead307966f76e5d"

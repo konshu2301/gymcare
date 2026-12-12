@@ -1,6 +1,0 @@
-{
-  "firestore": {
-    "rules": "gcp/firestore.rules",
-    "indexes": "gcp/firestore.indexes.json"
-  }
-}

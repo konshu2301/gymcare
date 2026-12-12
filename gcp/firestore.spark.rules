@@ -63,6 +63,13 @@ service cloud.firestore {
         && expiryOk(d);
     }
 
+    function validMember(d) {
+      return d.keys().hasOnly(['name', 'createdAt', 'updatedAt'])
+        && d.name is string && d.name.size() >= 1 && d.name.size() <= 40
+        && d.createdAt is timestamp && d.createdAt <= request.time
+        && d.updatedAt == request.time;
+    }
+
     match /users/{uid} {
       match /profile/{doc} {
         allow read, delete: if owner(uid);
@@ -89,6 +96,40 @@ service cloud.firestore {
           // the only edit: dropping the expiry when a chat is saved
           allow update: if owner(uid) && validMessage(request.resource.data)
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['expiresAt']);
+        }
+      }
+
+      // family members: extra profiles under the account, each with its own profile, records, scores and chats
+      match /members/{mem} {
+        allow read, delete: if owner(uid);
+        allow create, update: if owner(uid) && validMember(request.resource.data);
+
+        match /profile/{doc} {
+          allow read, delete: if owner(uid);
+          allow create, update: if owner(uid) && doc == 'current' && validProfile(request.resource.data);
+        }
+
+        match /records/{id} {
+          allow read, delete: if owner(uid);
+          allow create, update: if owner(uid) && validRecord(request.resource.data, id);
+        }
+
+        match /scores/{date} {
+          allow read, delete: if owner(uid);
+          allow create, update: if owner(uid) && validScore(request.resource.data, date);
+        }
+
+        match /threads/{tid} {
+          allow read, delete: if owner(uid);
+          allow create, update: if owner(uid) && validThread(request.resource.data);
+
+          match /messages/{mid} {
+            allow read, delete: if owner(uid);
+            allow create: if owner(uid) && validMessage(request.resource.data);
+            // the only edit: dropping the expiry when a chat is saved
+            allow update: if owner(uid) && validMessage(request.resource.data)
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['expiresAt']);
+          }
         }
       }
     }

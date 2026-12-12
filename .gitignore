@@ -26,3 +26,5 @@ gcp/.env
 .env*
 !.env.example
 !gcp/.env.example
+
+.gymcare-launch.log

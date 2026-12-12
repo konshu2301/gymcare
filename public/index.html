@@ -3,6 +3,7 @@
 
 <head>
   <meta charset="UTF-8">
+  <script>window.LOCKED = location.pathname === '/login'; if (window.LOCKED) document.documentElement.classList.add('locked');</script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>GymCare</title>
   <link rel="icon" type="image/svg+xml" href="/public/GC_logo.svg">
@@ -2233,6 +2234,20 @@
       opacity: .4;
       text-align: center;
     }
+
+    /* ---------- Family (extra profiles under the account) ---------- */
+    #pmenu .pfam-h { padding: 2px 12px 4px; font: 300 10.5px 'Poppins', sans-serif; letter-spacing: .08em; text-transform: uppercase; opacity: .45; }
+    #flist { max-height: 120px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #3a3a3a transparent; }
+    #flist .frow { display: flex; align-items: center; }
+    #flist .frow .pit { flex: 1; min-width: 0; }
+    #flist .pdel { flex: none; width: 24px; height: 24px; margin-right: 4px; border: 0; border-radius: 50%; background: none; color: #fff; opacity: .35; cursor: pointer; font-size: 15px; line-height: 1; }
+    #flist .pdel:hover, #flist .pdel:focus-visible { opacity: 1; background: #242424; outline: none; }
+    #pmenu .pfam-plus { display: flex; align-items: center; justify-content: center; border: 1px dashed #555; border-radius: 50%; font-size: 16px; line-height: 1; }
+    #fform { display: flex; gap: 6px; padding: 4px 8px 2px 6px; }
+    #fform[hidden], #pfam[hidden], #fadd[hidden] { display: none; }
+    #finp { flex: 1; min-width: 0; background: #161616; border: 1px solid #333; border-radius: 15px; color: #fff; font: 300 12.5px 'Poppins', sans-serif; padding: 6px 12px; outline: none; }
+    #finp:focus { border-color: #777; }
+    #fsave { border: 0; border-radius: 15px; background: #e2e2e2; color: #111; font: 400 12px 'Poppins', sans-serif; padding: 0 12px; cursor: pointer; }
 
     /* ---------- Save-or-delete prompt ---------- */
     #saveDlg {
@@ -5344,6 +5359,24 @@
     .unit button:focus-visible {
       box-shadow: 0 0 0 2px #5a5a5a;
     }
+  
+    /* ---------- Sign-in shown inside the main screen (only on /login) ---------- */
+    #signin { display: none; }
+    html.locked #ui1 > :not(#title):not(#signin),
+    html.locked #ui2, html.locked #ui3, html.locked #toggle, html.locked #tgTab,
+    html.locked #calPop, html.locked #saveDlg { display: none !important; }
+    html.locked #signin { display: flex; flex-direction: column; align-items: center; gap: 22px; position: absolute; left: 521px; top: 350px; transform: translate(-50%, -50%); width: 420px; text-align: center; }
+    #signin p { margin: 0; font-weight: 300; line-height: 1.5; }
+    #signin .hello { font-size: 30px; }
+    #signin .sub { font-size: 14px; color: #8a8a8a; }
+    #siGo { display: inline-flex; align-items: center; gap: 12px; padding: 14px 30px; border-radius: 999px; border: 5px solid #1b1b1b; background: #040404; color: #fff; font: 400 16px 'Poppins', sans-serif; cursor: pointer; -webkit-app-region: no-drag; transition: border-color .2s, transform .1s; }
+    #siGo:hover:not(:disabled) { border-color: #313131; }
+    #siGo:active:not(:disabled) { transform: scale(.97); }
+    #siGo:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+    #siGo:disabled { opacity: .55; cursor: default; }
+    #siGo svg { width: 20px; height: 20px; }
+    #siMsg { min-height: 42px; max-width: 420px; font-size: 13px; color: #8a8a8a; }
+    #siMsg.err { color: #ff8a80; }
   </style>
 </head>
 
@@ -5423,6 +5456,15 @@
               class="pn">New guest session</span></button>
           <div class="psep"></div>
           <div id="plist"></div>
+          <div id="pfam" hidden>
+            <div class="psep"></div>
+            <div class="pfam-h">Family</div>
+            <div id="flist"></div>
+            <button class="pit" id="fadd" type="button"><span class="pav pfam-plus">+</span><span class="pn">Add family member</span></button>
+            <div id="fform" hidden><input id="finp" maxlength="40" placeholder="Name" autocomplete="off" aria-label="Family member name"><button id="fsave" type="button">Add</button></div>
+          </div>
+          <div class="psep"></div>
+          <button class="pit" id="pLogout" type="button"><span class="pn">Log out</span></button>
         </div>
 
         <!-- Settings Tweakables View -->
@@ -5481,6 +5523,13 @@
             </div>
           </div>
         </div>
+      </div>
+
+      <div id="signin">
+        <p class="hello">Welcome</p>
+        <p class="sub">Sign in to open your health data.</p>
+        <button id="siGo" type="button"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg><span id="siLbl">Sign in with Google</span></button>
+        <p id="siMsg" role="status" aria-live="polite"></p>
       </div>
 
       <div id="title">
@@ -6507,13 +6556,55 @@
     })();
     const JSONH = { 'Content-Type': 'application/json', 'x-sid': SID };
     let hydrating = false, saveT;
+
+    // ---------- saving: read the server's answer, retry, and tell the user when something did not save ----------
+    const saveNote = (() => {
+      let el, t;
+      return (msg, ms = 6000) => {
+        if (!el) {
+          el = document.createElement('div'); el.setAttribute('role', 'status'); el.setAttribute('aria-live', 'polite');
+          Object.assign(el.style, { position: 'fixed', left: '50%', bottom: '10px', transform: 'translateX(-50%)', zIndex: '99999', padding: '8px 16px', borderRadius: '999px', background: 'rgba(20,20,20,.92)', border: '1px solid rgba(255,255,255,.18)', color: '#fff', fontSize: '13px', lineHeight: '1.3', fontFamily: 'inherit', pointerEvents: 'none', transition: 'opacity .2s', opacity: '0' });
+          document.body.appendChild(el);
+        }
+        clearTimeout(t);
+        el.textContent = msg; el.style.opacity = '1';
+        t = setTimeout(() => { el.style.opacity = '0'; }, ms);
+      };
+    })();
+    const waitMs = ms => new Promise(r => setTimeout(r, ms));
+    // network errors, 408, 429 and 5xx are retried; any other 4xx is a real rejection (final)
+    async function saveCall(url, opts, tries = 3) {
+      let last = 0;
+      for (let i = 0; i < tries; i++) {
+        try {
+          const r = await fetch(url, opts);
+          if (r.ok) return { ok: true };
+          last = r.status;
+          if (r.status < 500 && r.status !== 408 && r.status !== 429) return { ok: false, status: last, final: true };
+        } catch { last = 0; }
+        if (i < tries - 1) await waitMs(700 * (i + 1));
+      }
+      return { ok: false, status: last, final: false };
+    }
+    let profileWaiting = null, profileRetryT = 0;
+    async function sendProfile(p, tries = 3) {
+      profileWaiting = p;
+      const res = await saveCall('/api/profile', { method: 'PUT', headers: JSONH, body: JSON.stringify(p) }, tries);
+      if (res.ok) { if (profileWaiting === p) profileWaiting = null; return true; }
+      if (profileWaiting === p) {
+        if (res.final) { profileWaiting = null; saveNote("Your profile wasn't accepted (error " + res.status + ")", 8000); }
+        else { saveNote("Couldn't save your profile. Will retry.", 7000); clearTimeout(profileRetryT); profileRetryT = setTimeout(() => { if (profileWaiting === p) sendProfile(p); }, 15000); }
+      }
+      return false;
+    }
+    addEventListener('online', () => { if (profileWaiting) sendProfile(profileWaiting); });
     const profilePayload = () => { const b = read(), si = id => +document.getElementById(id).dataset.si || null; return { age: b.age === '' ? null : +b.age, gender: b.gender, weight_kg: si('weight'), height_cm: si('height'), conditions: b.conditions, medical_history: b.history }; };
     ids.forEach(id => document.getElementById(id).addEventListener('input', () => {
       if (hydrating) return; clearTimeout(saveT);
       saveT = setTimeout(() => {
         const p = profilePayload();
         if (!Object.values(p).some(v => v !== null && v !== '')) return;
-        fetch('/api/profile', { method: 'PUT', headers: JSONH, body: JSON.stringify(p) }).catch(() => { });
+        sendProfile(p);
       }, 600);
     }));
 
@@ -6795,12 +6886,13 @@
       const open = async () => {
         menu.classList.add('open'); menu.setAttribute('aria-hidden', 'false'); tab.setAttribute('aria-expanded', 'true');
         const me = ++loadId;
+        loadFam();
         list.innerHTML = '<div class="pe">Loading…</div>';
         try {
           const r = await fetch('/api/profiles'); if (!r.ok) throw new Error(r.status);
           const { profiles = [] } = await r.json(); if (me !== loadId) return;
           list.innerHTML = profiles.length ? profiles.map((p, i) => {
-            const nm = (p.name && String(p.name).trim()) || 'Unnamed', on = p.id === SID;
+            const nm = (p.name && String(p.name).trim()) || 'Unnamed', on = p.id === SID && !curMember();
             return '<button class="pit' + (on ? ' on' : '') + '" style="--i:' + i + '" type="button" role="option" aria-selected="' + on + '" data-id="' + esc(p.id) + '"><span class="pav">' + avatar(nm) + '</span><span class="pn">' + esc(nm) + '</span>' + (p.hasChat ? '<span class="pc">chat</span>' : '') + '</button>';
           }).join('')
             : '<div class="pe">No saved profiles yet</div>';
@@ -6822,7 +6914,56 @@
 
       tab.addEventListener('click', () => menu.classList.contains('open') ? close() : open());
       g('pnew').addEventListener('click', () => go(null));
-      list.addEventListener('click', e => { const b = e.target.closest('.pit'); if (b) go(b.dataset.id); });
+      list.addEventListener('click', e => { const b = e.target.closest('.pit'); if (b) { if (curMember()) switchTo(''); else go(b.dataset.id); } });
+
+      // ---- family: extra profiles under this account; the active one is the gc_profile cookie, read by the server ----
+      const fam = g('pfam'), flist = g('flist'), fadd = g('fadd'), fform = g('fform'), finp = g('finp');
+      const curMember = () => (document.cookie.match(/(?:^|; )gc_profile=([\w-]+)/) || [])[1] || '';
+      const setMember = id => { document.cookie = 'gc_profile=' + (id || '') + '; path=/; SameSite=Strict; max-age=' + (id ? 31536000 : 0) + (location.protocol === 'https:' ? '; Secure' : ''); };
+      const switchTo = async id => {
+        close();
+        if (id === curMember()) return;
+        try { if (window.playBezelClosing) await window.playBezelClosing(); } catch { }
+        try { await window.closeSession(); } catch { }        // scores the profile being left, while its cookie is still set
+        setMember(id);
+        location.href = '/';
+      };
+      let famMax = 8;
+      const loadFam = async () => {
+        try {
+          const r = await fetch('/api/members'); if (!r.ok) throw 0;            // not offered by the local server: the section stays hidden
+          const { members = [], max } = await r.json(); famMax = max || famMax;
+          const cur = curMember();
+          flist.innerHTML = members.map((m, i) => '<div class="frow"><button class="pit' + (m.id === cur ? ' on' : '') + '" style="--i:' + i + '" type="button" role="option" aria-selected="' + (m.id === cur) + '" data-id="' + esc(m.id) + '"><span class="pav">' + avatar(m.name) + '</span><span class="pn">' + esc(m.name) + '</span></button><button class="pdel" type="button" data-del="' + esc(m.id) + '" data-name="' + esc(m.name) + '" title="Remove" aria-label="Remove ' + esc(m.name) + '">×</button></div>').join('');
+          fadd.hidden = members.length >= famMax;
+          fam.hidden = false;
+        } catch { fam.hidden = true; }
+      };
+      const addMember = async () => {
+        const name = finp.value.trim(); if (!name) { finp.focus(); return; }
+        try {
+          const r = await fetch('/api/members', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
+          const j = await r.json().catch(() => ({}));
+          if (!r.ok) { finp.value = ''; finp.placeholder = r.status === 409 ? 'Name already used' : r.status === 429 ? 'Family is full' : 'Could not add'; return; }
+          finp.value = ''; fform.hidden = true;
+          switchTo(j.member.id);                                              // open the new member's empty bio-metrics right away
+        } catch { finp.placeholder = 'Could not add'; }
+      };
+      fadd.addEventListener('click', () => { fform.hidden = false; finp.focus(); });
+      g('fsave').addEventListener('click', addMember);
+      finp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addMember(); } else if (e.key === 'Escape') { e.stopPropagation(); finp.value = ''; fform.hidden = true; } });
+      flist.addEventListener('click', async e => {
+        const d = e.target.closest('.pdel');
+        if (d) {
+          if (!confirm('Remove ' + d.dataset.name + ' and all their data?')) return;
+          const wasActive = d.dataset.del === curMember();
+          const r = await fetch('/api/members/' + encodeURIComponent(d.dataset.del), { method: 'DELETE' }).catch(() => null);
+          if (!r || !r.ok) return;
+          if (wasActive) { setMember(''); location.href = '/'; } else loadFam();
+          return;
+        }
+        const b = e.target.closest('.pit'); if (b) switchTo(b.dataset.id);
+      });
       document.addEventListener('pointerdown', e => { if (menu.classList.contains('open') && !e.target.closest('#ptab, #pmenu')) close(); });
       addEventListener('keydown', e => { if (e.key === 'Escape' && menu.classList.contains('open')) { close(); tab.focus(); } });
 
@@ -7912,7 +8053,8 @@
           s1.append(r);
         });
         s2.replaceChildren();
-        const recs = (window.tlRecords || []).slice().sort((a, c) => (a.at ?? a.start) - (c.at ?? c.start));
+        const day = window.viewDate;
+        const recs = (window.tlAll || []).filter(r => !day || recDate(r) === day).sort((a, c) => (a.at ?? a.start) - (c.at ?? c.start));
         if (!recs.length) { s2.append(mk('empty', 'nothing logged on the timeline yet')); return; }
         recs.forEach(r => {
           const m = r.at ?? r.start, row = mk('nrow'), dot = mk('dotc');
@@ -8839,7 +8981,6 @@
       const syncThink = () => { const ok = (model.caps || []).includes('thinking'); if (!ok) think = false; thinkBtn.disabled = !ok; thinkBtn.title = ok ? 'Thinking mode' : 'This model has no thinking mode'; thinkBtn.setAttribute('aria-pressed', think); };
       thinkBtn.addEventListener('click', e => { e.stopPropagation(); think = !think; syncThink(); });
       const pulseBtn = $('pulseBtn');
-      if (pulseBtn) pulseBtn.addEventListener('click', e => { e.stopPropagation(); window.open('/studio', '_blank'); });
       const showAI = (d, acc) => {
         if (window.pgSpin) {                                   // comets keep circling while the model is musing, park once it has mused
           const thinking = acc.startsWith('<think>') && !acc.includes('</think>'), partialTag = acc.length < 7 && '<think>'.startsWith(acc);
@@ -9055,7 +9196,7 @@
     const flushProfile = async () => {
       if (hydrating) return; clearTimeout(saveT);
       const p = profilePayload(); if (!Object.values(p).some(v => v !== null && v !== '')) return;
-      try { await fetch('/api/profile', { method: 'PUT', headers: JSONH, body: JSON.stringify(p) }); } catch { }
+      await sendProfile(p, 1);
     };
     // force = explicit "Close session": always ask (unless already saved), even if "Don't save" was chosen earlier
     // force = explicit "Close session" button; closing = the window is being closed. Both always show the dialog,
@@ -9363,6 +9504,7 @@
         if (maxBtn) maxBtn.onclick = () => ipcRenderer.send('win-max');
         if (closeBtn) closeBtn.onclick = () => ipcRenderer.send('win-close');
         ipcRenderer.on('ask-save', async () => {
+          if (window.LOCKED) return ipcRenderer.send('save-done');
           let ok = true;
           try { ok = await window.askSave(false, true); } catch { }
           if (ok) {
@@ -9490,13 +9632,38 @@
         fetch('/api/session/score', { method: 'POST', headers: JSONH, body: JSON.stringify({ model: mName }) }).catch(() => { });
       }, 3000);
     };
+    // timeline entries waiting to reach the server, keyed by record id; the newest operation for an id wins.
+    // An edit is a single POST (the server upserts by id), so a failed save can never lose the old entry.
+    const recQueue = new Map();
+    let recBusy = false, recAgain = false, recTimer = 0;
+    async function flushRecords() {
+      if (recBusy) { recAgain = true; return; }
+      recBusy = true;
+      try {
+        let failed = false;
+        do {
+          recAgain = false;
+          for (const [id, job] of [...recQueue]) {
+            const res = job.op === 'del'
+              ? await saveCall('/api/records/' + encodeURIComponent(id), { method: 'DELETE', headers: { 'x-sid': SID } })
+              : await saveCall('/api/records', { method: 'POST', headers: JSONH, body: JSON.stringify(job.r) });
+            if (res.ok) { if (recQueue.get(id) === job) recQueue.delete(id); continue; }
+            if (res.final) { if (recQueue.get(id) === job) recQueue.delete(id); saveNote("An entry wasn't accepted by the server (error " + res.status + ")", 8000); continue; }
+            saveNote("Couldn't save to the cloud. Your entries are kept and will retry.", 7000);
+            clearTimeout(recTimer); recTimer = setTimeout(flushRecords, 15000);
+            failed = true; break;
+          }
+        } while (recAgain && !failed);
+      } finally { recBusy = false; }
+    }
+    addEventListener('online', () => { if (recQueue.size) flushRecords(); });
     window.tlHook = (op, r) => {
       scheduleDayScore();
-      const del = () => fetch('/api/records/' + r.id, { method: 'DELETE', headers: { 'x-sid': SID } });
-      const add = () => fetch('/api/records', { method: 'POST', headers: JSONH, body: JSON.stringify(r) });
-      return (op === 'add' ? add() : op === 'upd' ? del().catch(() => { }).then(add) : del()).catch(() => { });
+      recQueue.set(String(r.id), { op: op === 'del' ? 'del' : 'put', r: { ...r } });
+      return flushRecords();
     };
     (async () => {
+      if (window.LOCKED) return;
       try {
         const s = await (await fetch('/api/state', { headers: { 'x-sid': SID } })).json(), p = s.profile;
         hydrating = true;
@@ -9574,6 +9741,32 @@
         put(p, '--mx', (q.gx + hw + 8).toFixed(1) + 'px'); put(p, '--my', (q.gy + hh + 8).toFixed(1) + 'px'); put(p, '--o', q.o.toFixed(2));
       }
       wake();
+    })();
+  </script>
+  <script>
+    // Sign-in button (only on /login)
+    (() => {
+      if (!window.LOCKED) return;
+      const go = document.getElementById('siGo'), lbl = document.getElementById('siLbl'), msg = document.getElementById('siMsg'), ipc = window.gcIpc;
+      const set = (text, err) => { msg.textContent = text || ''; msg.className = err ? 'err' : ''; };
+      go.addEventListener('click', () => {
+        if (!ipc) return set('Open GymCare from the desktop app to sign in.', true);
+        go.disabled = true; lbl.textContent = 'Waiting for Google...';
+        set('Finish signing in in your browser, then come back here.');
+        ipc.send('auth-login');
+      });
+      if (ipc) ipc.on('auth-state', (_e, st) => {
+        if (st && st.status === 'error') { go.disabled = false; lbl.textContent = 'Sign in with Google'; set(st.message || 'Sign-in failed.', true); }
+        if (st && st.status === 'ok') set('Signed in. Opening...');
+      });
+    })();
+  </script>
+  <script>
+    // Log out: the desktop shell forgets the saved login and returns to the sign-in screen
+    (() => {
+      const b = document.getElementById('pLogout');
+      if (!window.gcIpc) { b.style.display = 'none'; return; }
+      b.addEventListener('click', () => { b.disabled = true; window.gcIpc.send('auth-logout'); });
     })();
   </script>
 </body>

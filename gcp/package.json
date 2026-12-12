@@ -1,20 +1,9 @@
 {
-  "name": "gymcare-gcp-api",
+  "name": "gymcare-rules-test",
   "private": true,
   "type": "module",
-  "dependencies": {
-    "@fastify/cors": "^11.3.0",
-    "@fastify/rate-limit": "^11.3.0",
-    "fastify": "^5.12.9",
-    "firebase-admin": "^14.6.0"
-  },
   "scripts": {
-    "start": "node gcp-api.js",
-    "test": "node --test test/",
     "test:rules": "npx --yes firebase-tools emulators:exec --only firestore --project demo-gymcare --config ../firebase.spark.json \"node --test rules-test/\""
-  },
-  "engines": {
-    "node": ">=22"
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^6.0.0",

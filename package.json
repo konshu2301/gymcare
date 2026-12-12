@@ -5,16 +5,9 @@
   "private": true,
   "main": "main.js",
   "scripts": {
-    "start": "node server.js",
     "desktop": "electron main.js --no-sandbox",
     "app": "./gymcare.sh",
-    "start:gcp": "npm --prefix gcp start",
-    "test": "npm --prefix gcp test"
-  },
-  "dependencies": {
-    "@fastify/cors": "^11.3.0",
-    "fastify": "^5.12.9",
-    "mongodb": "^6.8.0"
+    "test": "npm --prefix gcp run test:rules"
   },
   "devDependencies": {
     "electron": "^44.5.1"
