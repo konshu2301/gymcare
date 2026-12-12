@@ -9352,13 +9352,13 @@
 
     // ---------- Frameless Window Button Controls (Electron IPC) ----------
     (() => {
-      const isElectron = typeof window !== 'undefined' && window.process && window.process.type;
+      const isElectron = typeof window !== 'undefined' && !!window.gcIpc;
       const minBtn = document.getElementById('btnMin');
       const maxBtn = document.getElementById('btnMax');
       const closeBtn = document.getElementById('btnClose');
 
       if (isElectron) {
-        const { ipcRenderer } = require('electron');
+        const ipcRenderer = window.gcIpc;
         if (minBtn) minBtn.onclick = () => ipcRenderer.send('win-min');
         if (maxBtn) maxBtn.onclick = () => ipcRenderer.send('win-max');
         if (closeBtn) closeBtn.onclick = () => ipcRenderer.send('win-close');
@@ -9454,8 +9454,8 @@
 
       // Electron window show / restore IPC event
       try {
-        if (typeof window !== 'undefined' && window.process && window.process.type) {
-          const { ipcRenderer } = require('electron');
+        if (typeof window !== 'undefined' && window.gcIpc) {
+          const ipcRenderer = window.gcIpc;
           ipcRenderer.on('win-show', () => playBezelOpening());
         }
       } catch { }

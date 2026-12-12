@@ -2149,7 +2149,7 @@
 
       // ───────────────────────── boot ─────────────────────────
       (async function boot() {
-        let ipc = null; try { ipc = window.require && window.require('electron').ipcRenderer; } catch { }
+        let ipc = null; try { ipc = window.gcIpc || null; } catch { }
         document.documentElement.classList.add(ipc ? 'app' : 'web');
         if (ipc) { ipc.on('studio-max', (_, m) => document.documentElement.classList.toggle('max', !!m)); $('#bMin').onclick = () => ipc.send('studio-win', 'min'); $('#bMax').onclick = () => ipc.send('studio-win', 'max'); $('#bClose').onclick = () => ipc.send('studio-win', 'close'); }
         wBuild();

@@ -4,7 +4,7 @@ import { MongoClient } from 'mongodb';
 import { readFileSync, writeFileSync, unlinkSync, existsSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { registerStudio } from './studio.js';
@@ -458,8 +458,32 @@ async function budgets(model, messages, { think, message, files, images, context
 
 const app = Fastify({ bodyLimit: 64 * 1024 * 1024 });
 
+// ---------- local-only guard: any web page can reach 127.0.0.1, so check who is asking ----------
+const LOCAL_PORT = +process.env.PORT || 3000;
+const LOCAL_HOSTS = new Set([`127.0.0.1:${LOCAL_PORT}`, `localhost:${LOCAL_PORT}`]);
+const LOCAL_ORIGINS = new Set([...LOCAL_HOSTS].map(h => 'http://' + h));
+const API_TOKEN = process.env.GYMCARE_TOKEN || '';   // set by the desktop shell; without it only the host and origin checks apply
+const CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' blob: data:; media-src 'self' blob: data:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+const cookieOf = (req, name) => {
+  for (const part of String(req.headers.cookie || '').split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
+  }
+  return '';
+};
+const tokenOk = req => {
+  if (!API_TOKEN) return true;
+  const got = Buffer.from(cookieOf(req, 'gc_token')), want = Buffer.from(API_TOKEN);
+  return got.length === want.length && timingSafeEqual(got, want);
+};
+app.addHook('onRequest', async (req, reply) => {
+  if (!LOCAL_HOSTS.has(String(req.headers.host || '').toLowerCase())) return reply.code(403).send({ error: 'forbidden host' });   // blocks DNS rebinding
+  reply.header('Content-Security-Policy', CSP).header('X-Content-Type-Options', 'nosniff').header('Referrer-Policy', 'no-referrer');
+  if (req.method !== 'OPTIONS' && /^\/(studio\/)?api\//.test(req.url.split('?')[0]) && !tokenOk(req)) return reply.code(403).send({ error: 'forbidden' });
+});
+
 await app.register(cors, {
-  origin: true,
+  origin: (origin, callback) => callback(null, !!origin && LOCAL_ORIGINS.has(origin)),
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS']
 });
 

@@ -1,4 +1,5 @@
-import { app, BrowserWindow, ipcMain, dialog } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, session } from 'electron';
+import { randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -21,6 +22,9 @@ process.on('uncaughtException', err => {
 
 const here = dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 3000;
+// random per-launch secret: the server only accepts API calls that carry it (set as a cookie in our own session)
+const API_TOKEN = randomBytes(32).toString('hex');
+let tokenActive = false;
 
 // Set desktop application identity for Linux window managers
 app.setName('GymCare');
@@ -63,10 +67,11 @@ async function startServer() {
     try { spawn('systemctl', ['start', 'ollama'], { stdio: 'ignore' }); } catch {}
   }
 
+  tokenActive = true;
   // Electron's own Node runs server.js, so a separate `node` install is not needed
   server = spawn(process.execPath, [join(here, 'server.js')], {
     cwd: here, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', PORT: String(PORT) }
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', PORT: String(PORT), GYMCARE_TOKEN: API_TOKEN }
   });
   const keep = d => { serverLog = (serverLog + d).slice(-1500); };
   server.stdout.on('data', keep);
@@ -103,6 +108,9 @@ app.on('before-quit', () => {
 app.whenReady().then(async () => {
   try { await startServer(); }
   catch (e) { dialog.showErrorBox('GymCare could not start', e.message); return app.quit(); }
+  if (tokenActive) {
+    await session.defaultSession.cookies.set({ url: 'http://127.0.0.1:' + PORT, name: 'gc_token', value: API_TOKEN, httpOnly: true, sameSite: 'strict' });
+  }
   // Wait a small tick on Linux for the window manager to bind the alpha channel
   setTimeout(createWindow, 20);
 });
@@ -130,8 +138,10 @@ function openStudio() {
     show: false,
     autoHideMenuBar: true,
     webPreferences: {
-      nodeIntegration: true,
-      contextIsolation: false
+      preload: join(here, 'preload.cjs'),
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true
     }
   });
   studioWin.removeMenu();
@@ -157,6 +167,8 @@ ipcMain.on('studio-win', (e, action) => {
 
 // any window.open('/studio') from any page opens the frameless studio window instead of Electron's framed default
 app.on('web-contents-created', (_, wc) => {
+  // the app never needs to leave its own local origin
+  wc.on('will-navigate', (e, url) => { if (!url.startsWith('http://127.0.0.1:' + PORT)) e.preventDefault(); });
   wc.setWindowOpenHandler(({ url }) => {
     if (/\/studio(\/|\?|#|$)/.test(url)) openStudio();
     return { action: 'deny' };
@@ -177,8 +189,10 @@ function createWindow() {
     backgroundColor: '#00000000',
     show: false,
     webPreferences: {
-      nodeIntegration: true,
-      contextIsolation: false
+      preload: join(here, 'preload.cjs'),
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true
     }
   });
 
