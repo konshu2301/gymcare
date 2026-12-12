@@ -108,6 +108,7 @@ export function createStore({ projectId, token, uid, member = '' }) {
     async remove(id) {
       const msgs = await list(up('threads', id, 'messages'));
       await commit([...msgs.map(m => remove(up('threads', id, 'messages', m.id))), remove(up('threads', id))]);
+      return msgs.map(m => m.id);
     }
   };
 
@@ -134,7 +135,9 @@ export function createStore({ projectId, token, uid, member = '' }) {
   async function purge() {
     const [rs, sc, ths] = await Promise.all([list(up('records')), list(up('scores')), list(up('threads'))]);
     await commit([...rs.map(r => remove(up('records', r.id))), ...sc.map(x => remove(up('scores', x.id))), remove(up('profile', 'current'))]);
-    for (const t of ths) await threads.remove(t.id);
+    const messages = [];
+    for (const t of ths) messages.push(...await threads.remove(t.id));
+    return { records: rs.map(r => r.id), scores: sc.map(x => x.id), messages };   // ids, so the matching vectors can be removed too
   }
 
   return { profile, records, scores, threads, messages, members, purge };

@@ -5520,6 +5520,7 @@
               <button type="button" class="p-pill" data-val="4096" title="4,096 Tokens">4k</button>
               <button type="button" class="p-pill active" data-val="8192" title="8,192 Tokens">8k</button>
               <button type="button" class="p-pill" data-val="16384" title="16,384 Tokens">16k</button>
+              <button type="button" class="p-pill" data-val="32768" title="32,768 Tokens">32k</button>
             </div>
           </div>
         </div>
@@ -6972,6 +6973,16 @@
 
   </script>
   <script>
+    // A sleep that runs past midnight belongs to the day you wake up (it is still drawn where it happened on the timeline).
+    window.startDate = r => { if (r.date) return r.date; if (!r.createdAt) return null; const t = new Date(r.createdAt); return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0'); };
+    window.wakeDate = r => {
+      const d = window.startDate(r);
+      if (!d || r.type !== 'sleep' || !((+r.start || 0) + (+r.dur || 0) > 1440)) return d;
+      const [y, m, dd] = d.split('-').map(Number), t = new Date(Date.UTC(y, m - 1, dd + 1));
+      return t.getUTCFullYear() + '-' + String(t.getUTCMonth() + 1).padStart(2, '0') + '-' + String(t.getUTCDate()).padStart(2, '0');
+    };
+  </script>
+  <script>
     // ======================================================================
     // 2. SLIDE 2 (timeline): rotating timeline, "did you know", date-scoped timeline
     // ======================================================================
@@ -7369,7 +7380,7 @@
 
       function renderTotals(targetYmd) {
         const d = targetYmd || window.viewDate || clockDate();
-        const recs = (window.tlAll || []).filter(r => (r.date || (r.createdAt && ymdOf(new Date(r.createdAt)))) === d);
+        const recs = (window.tlAll || []).filter(r => wakeDate(r) === d);
         const sum = (t, f) => recs.filter(r => r.type === t).reduce((a, r) => a + (+r[f] || 0), 0);
         $('tSleep').textContent = dur(sum('sleep', 'dur'));
         $('tAct').textContent = dur(sum('activity', 'dur'));
@@ -7999,7 +8010,7 @@
     window.setViewDate = d => {
       window.viewDate = d;
       const arr = (window.tlRecords ??= []); arr.length = 0; // was undefined everywhere -> threw at load and aborted later startup code
-      window.tlAll.forEach(r => { if (recDate(r) === d) arr.push(r); });
+      window.tlAll.forEach(r => { if (recDate(r) === d || wakeDate(r) === d) arr.push(r); });
       if (typeof window.setRotatingTimelineDate === 'function') {
         window.setRotatingTimelineDate(d);
       } else {
@@ -8054,7 +8065,8 @@
         });
         s2.replaceChildren();
         const day = window.viewDate;
-        const recs = (window.tlAll || []).filter(r => !day || recDate(r) === day).sort((a, c) => (a.at ?? a.start) - (c.at ?? c.start));
+        const key = r => (r.at ?? r.start) - (day && recDate(r) !== day ? 1440 : 0);   // last night's sleep sorts first
+        const recs = (window.tlAll || []).filter(r => !day || recDate(r) === day || wakeDate(r) === day).sort((a, c) => key(a) - key(c));
         if (!recs.length) { s2.append(mk('empty', 'nothing logged on the timeline yet')); return; }
         recs.forEach(r => {
           const m = r.at ?? r.start, row = mk('nrow'), dot = mk('dotc');
@@ -8062,7 +8074,7 @@
           let txt;
           if (r.type === 'meals') txt = 'meal · ' + (r.content || 'no description') + (r.calories ? ' · ' + r.calories + ' kcal' : '') + (r.protein ? ' · ' + r.protein + ' g protein' : '');
           else if (r.type === 'hydration') txt = 'hydration · ' + r.ml + ' ml';
-          else if (r.type === 'sleep') txt = 'sleep · ' + clock(m) + ' → ' + clock(m + r.dur) + ' · ' + dur(r.dur);
+          else if (r.type === 'sleep') txt = 'sleep · ' + clock(m) + (day && recDate(r) !== day ? ' (yesterday)' : '') + ' → ' + clock(m + r.dur) + ' · ' + dur(r.dur);
           else txt = 'activity · ' + (r.text || 'no description') + ' · ' + clock(m) + ' → ' + clock(m + r.dur) + ' · ' + dur(r.dur);
           row.append(dot, mk('tm', clock(m)), mk('v', txt));
           s2.append(row);
@@ -9418,13 +9430,13 @@
       const noteFor = d => {
         const sc = days.scores[d];
         if (sc) return '<b>' + pretty(d) + ' \u00b7 ' + sc.score + '/100</b><br>' + (sc.note ? sc.note.replace(/[<>&]/g, '') : 'scored when the session was closed');
-        if (days.dates.includes(d) || window.tlAll.some(r => recDate(r) === d)) return '<b>' + pretty(d) + '</b><br>entries logged \u00b7 scored when you close the session';
+        if (days.dates.includes(d) || window.tlAll.some(r => recDate(r) === d || wakeDate(r) === d)) return '<b>' + pretty(d) + '</b><br>entries logged \u00b7 scored when you close the session';
         return '<b>' + pretty(d) + '</b><br>nothing logged';
       };
       function draw() {
         const y = shown.getFullYear(), m = shown.getMonth(), first = new Date(y, m, 1), lead = (first.getDay() + 6) % 7, today = clockDate();
         g('calMon').textContent = MONF[m] + ' ' + y;
-        const logged = new Set([...days.dates, ...window.tlAll.map(recDate)].filter(Boolean));
+        const logged = new Set([...days.dates, ...window.tlAll.map(recDate), ...window.tlAll.map(wakeDate)].filter(Boolean));
         let h = '';
         for (let i = 0; i < 42; i++) {
           const d = new Date(y, m, 1 - lead + i), k = ymdOf(d), sc = days.scores[k];

@@ -2,8 +2,9 @@
 // Static UI is served from ../public by the assets binding; only /api/* runs this code.
 import { verifyFirebaseToken } from './auth.js';
 import { createStore } from './store.js';
-import { complete, stream, listModels, pickModel } from './llm.js';
+import { complete, stream, listModels, pickModel, modelWindow } from './llm.js';
 import * as C from './coach.js';
+import * as M from './memory.js';
 
 const J = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
 const E = (status, error) => J({ error }, status);
@@ -24,6 +25,8 @@ function retryAfter(uid, bucket, max) {
   return ++h.n > max ? Math.ceil((h.until - now) / 1000) : 0;
 }
 const tooMany = secs => new Response(JSON.stringify({ error: 'too many requests, slow down' }), { status: 429, headers: { 'Content-Type': 'application/json', 'Retry-After': String(secs || 60), 'Cache-Control': 'no-store' } });
+// routes that call the model outside chat (tips, day scoring): their own, smaller per-user limit
+const aiLimited = (env, uid) => { const w = retryAfter(uid, 'ai', Number(env.AI_RATE_PER_MINUTE) || 6); return w ? tooMany(w) : null; };
 const MAX_BODY = 64 * 1024, MAX_CHAT_BODY = 8 * 1024 * 1024;   // bytes; chat carries images and file text
 
 const nameCache = new Map();   // uid+memberId -> { name, until }
@@ -40,7 +43,7 @@ async function mapLimit(items, n, fn) {
 }
 
 // ---------- day scoring: the model judges each changed date, code keeps it sane (max 20 dates per run: Worker subrequest limit) ----------
-async function scoreRun(env, st, overrideModel) {
+async function scoreRun(env, st, overrideModel, scope) {
   const [p, rs, old] = await Promise.all([st.profile.get(), st.records.list(), st.scores.list()]);
   if (!rs.length) return;
   const byDate = new Map();
@@ -76,6 +79,7 @@ async function scoreRun(env, st, overrideModel) {
     return { date, score, sig, note: note || `Estimate based on logged sleep (${C.dur(t.sleep)}), activity (${C.dur(t.act)}), and hydration.` };
   });
   await st.scores.putMany(rows);
+  if (scope) await M.upsert(env, scope, rows.map(M.scoreItem)).catch(e => console.error('[rag] scores', e.message));
 }
 
 async function autoTitle(env, st, thread, userMessage, model) {
@@ -91,32 +95,64 @@ async function autoTitle(env, st, thread, userMessage, model) {
   } catch { }
 }
 
-async function chat(req, env, ctx, st) {
+async function chat(req, env, ctx, st, scope) {
   const b = await req.json().catch(() => ({}));
-  const { message, model, think, images, files, clock, tz, viewDate, threadId: wanted } = b;
+  const { message, model, think, images, files, clock, tz, viewDate, threadId: wanted, contextLength } = b;
   if (!message?.trim() || !model) return E(400, 'message and model required');
 
   let thread = wanted ? await st.threads.get(wanted) : null;
   if (!thread) {
     const id = wanted || crypto.randomUUID();
-    thread = { id, title: C.isYmd(viewDate) ? `Daily Check-in · ${viewDate}` : 'Health & Fitness Coaching', date: C.isYmd(viewDate) ? viewDate : null, model };
+    thread = { id, title: C.isYmd(viewDate) ? `Daily Check-in \u00b7 ${viewDate}` : 'Health & Fitness Coaching', date: C.isYmd(viewDate) ? viewDate : null, model };
     await st.threads.create(thread);
   }
-  const [p, recs, recent, rawHistory] = await Promise.all([st.profile.get(), st.records.list(), st.scores.recent(7), st.messages.recent(thread.id, 10)]);
+
+  // ---- API-style chat: the window (the model's limit, or the Engine setting if smaller) is mostly left for what the user sends ----
+  // User info is not carried by a long history: the profile and today's logs are rebuilt for every message and the rest is retrieved (RAG) by relevance.
+  const tok = t => Math.ceil(String(t || '').length / 3.5) + 4;   // rough estimate, on the safe side
+  const win = Math.max(2048, Math.min(Number(contextLength) || 8192, (await modelWindow(env, model)) || Infinity));
+  if (!(await M.isIndexed(env, scope).catch(() => true))) ctx.waitUntil(M.reindex(env, st, scope).catch(e => console.error('[rag] reindex', e.message)));
+
+  const [p, recs, recent, rawHistory, mem] = await Promise.all([
+    st.profile.get(), st.records.list(), st.scores.recent(7), st.messages.recent(thread.id, 30),
+    M.retrieve(env, scope, message, 10).catch(e => { console.error('[rag] retrieve', e.message); return []; })
+  ]);
   const logDate = C.isYmd(viewDate) ? viewDate : (thread.date || null);
   const dayRecs = logDate ? recs.filter(r => C.dateOf(r) === logDate) : recs;
-  const history = rawHistory.sort(byTime('createdAt')).map(({ role, content }) => ({ role, content }));
 
   let content = message;
-  for (const f of files || []) content += `\n\n[File: ${f.name}]\n${String(f.text).slice(0, 20000)}`;
+  const fileChars = files?.length ? Math.floor(win * 0.5 * 3.5 / files.length) : 0;   // pasted files may use up to half the window
+  for (const f of files || []) content += `\n\n[File: ${f.name}]\n${String(f.text).slice(0, fileChars)}`;
   const attachments = [...(files || []).map(f => f.name), ...(images || []).map(() => 'image')];
+
+  let rag = '', ragUsed = 0;
+  for (const m of mem) {   // best match first; today's logs and this thread are already in the prompt
+    if (m.kind === 'profile' || (m.kind === 'rec' && logDate && m.date === logDate) || (m.kind === 'chat' && m.thread === thread.id)) continue;
+    const line = '- ' + m.text, t = tok(line);
+    if (ragUsed + t > win * 0.12) break;
+    rag += line + '\n'; ragUsed += t;
+  }
   const ctxStr = C.buildContext(p, dayRecs.map(C.enrich), logDate, recent, thread);
+  const system = C.systemPrompt(C.whenText(clock, tz)) + '\n\n' + ctxStr + (rag ? "\n\nRELEVANT HISTORY (retrieved from this user's earlier logs and chats, may be incomplete):\n" + rag.trimEnd() : '');
+
+  const wantReply = think || files?.length || C.LONG_ASK.test(message) ? C.REPLY_MAX : Math.max(C.REPLY_DEFAULT, 1200);
+  const fixed = tok(system) + tok(content) + (images?.length || 0) * 800;
+  const reply = Math.max(256, Math.min(wantReply, Math.floor(win * 0.4), win - fixed - 200));
+  const room = win - fixed - reply - 100;
+  if (room < 0) return new Response(`This message and your logs are bigger than the model's context (${win} tokens). Shorten the message, or raise the context length in Engine settings.`, { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'X-Thread-Id': thread.id } });
+  const histBudget = Math.min(Math.floor(win * 0.25), room);   // recent turns only, older ones come back through retrieval
+  let used = 0; const keep = [];
+  for (const m of rawHistory) {   // newest first
+    const t = tok(m.content);
+    if (used + t > histBudget) break;
+    used += t; keep.unshift({ role: m.role, content: m.content });
+  }
+  const max_tokens = reply;
   const messages = [
-    { role: 'system', content: C.systemPrompt(C.whenText(clock, tz)) + '\n\n' + ctxStr },
-    ...history,
+    { role: 'system', content: system },
+    ...keep,
     { role: 'user', content, ...(images?.length ? { images } : {}) }
   ];
-  const max_tokens = think || files?.length || C.LONG_ASK.test(message) ? C.REPLY_MAX : Math.max(C.REPLY_DEFAULT, 1200);
 
   const { readable, writable } = new TransformStream();
   const w = writable.getWriter(), enc = new TextEncoder(), ac = new AbortController();
@@ -135,10 +171,12 @@ async function chat(req, env, ctx, st) {
     if (!failed && full.trim()) {
       try {
         const now = new Date();
+        const aid = crypto.randomUUID();
         await st.messages.add(thread.id, [
           { id: crypto.randomUUID(), role: 'user', content: message, attachments, createdAt: now },
-          { id: crypto.randomUUID(), role: 'assistant', content: full, createdAt: new Date(now.getTime() + 1) }
+          { id: aid, role: 'assistant', content: full, createdAt: new Date(now.getTime() + 1) }
         ]);
+        await M.upsert(env, scope, [M.chatItem(aid, message, full, logDate || C.ymd(now), thread.id)]).catch(e => console.error('[rag] chat', e.message));
         await st.threads.patch(thread.id, { model });
         await autoTitle(env, st, thread, message, model);
       } catch (e) { console.error('[save chat]', e.message); }
@@ -161,6 +199,7 @@ async function route(req, env, ctx, user, token) {
     if (nm === null) mid = ''; else activeName = nm;
   }
   const st = mid ? createStore({ ...cfg, member: mid }) : owner;
+  const scope = await M.scopeOf(user.uid, mid);
   const body = async () => (m === 'GET' || m === 'DELETE') ? {} : await req.json().catch(() => ({}));
   let mt;
 
@@ -190,7 +229,12 @@ async function route(req, env, ctx, user, token) {
     }
     if (m === 'DELETE') {
       if (!(await owner.members.get(id))) return E(404, 'not found');
-      await createStore({ ...cfg, member: id }).purge();
+      const gone = await createStore({ ...cfg, member: id }).purge();
+      ctx.waitUntil((async () => {   // the member's vectors go with their data
+        const sc = await M.scopeOf(user.uid, id);
+        await M.removeIds(env, sc, 'rec', gone.records); await M.removeIds(env, sc, 'score', gone.scores);
+        await M.removeIds(env, sc, 'chat', gone.messages); await M.removeIds(env, sc, 'profile', ['current']);
+      })().catch(e => console.error('[rag] purge', e.message)));
       await owner.members.removeDoc(id); nameCache.delete(user.uid + id);
       return J({ ok: true });
     }
@@ -209,6 +253,7 @@ async function route(req, env, ctx, user, token) {
     if (!Object.values(p).some(v => v !== null && v !== undefined && v !== '')) return J({ ok: true, skipped: true });
     p.bmi = p.weight_kg && p.height_cm ? Math.round(p.weight_kg / (p.height_cm / 100) ** 2 * 10) / 10 : null;
     await st.profile.set(p);
+    ctx.waitUntil((async () => { const pr = await st.profile.get(); if (pr) await M.upsert(env, scope, [M.profileItem(pr)]); })().catch(e => console.error('[rag] profile', e.message)));
     return J({ ok: true });
   }
   if (m === 'POST' && path === '/api/records') {
@@ -218,9 +263,10 @@ async function route(req, env, ctx, user, token) {
     r.date = C.isYmd(b.date) ? b.date : C.ymd(new Date());
     if (await st.records.count() >= (Number(env.MAX_RECORDS_PER_USER) || 10000)) return E(429, 'record limit reached');
     await st.records.put(r);
+    ctx.waitUntil(M.upsert(env, scope, [M.recordItem(r)]).catch(e => console.error('[rag] record', e.message)));
     return J({ ok: true });
   }
-  if ((mt = path.match(/^\/api\/records\/([\w-]{1,100})$/)) && m === 'DELETE') { await st.records.del(mt[1]); return J({ ok: true }); }
+  if ((mt = path.match(/^\/api\/records\/([\w-]{1,100})$/)) && m === 'DELETE') { await st.records.del(mt[1]); ctx.waitUntil(M.removeIds(env, scope, 'rec', [mt[1]]).catch(() => { })); return J({ ok: true }); }
 
   if (m === 'GET' && path === '/api/days') {
     const [rs, sc, p] = await Promise.all([st.records.list(), st.scores.list(), st.profile.get()]);
@@ -243,14 +289,16 @@ async function route(req, env, ctx, user, token) {
   if (m === 'POST' && (path === '/api/session/save' || path === '/api/session/model')) return J({ ok: true });
   if (m === 'POST' && path === '/api/session/close') {
     if (url.searchParams.get('score') === '0') return J({ ok: true, scoring: false });
-    const run = scoreRun(env, st).catch(e => console.error('day scoring failed:', e.message));
+    { const lim = aiLimited(env, user.uid); if (lim) return lim; }
+    const run = scoreRun(env, st, null, scope).catch(e => console.error('day scoring failed:', e.message));
     if (url.searchParams.get('bg')) { ctx.waitUntil(run); return J({ ok: true, scoring: true }); }
     await Promise.race([run, new Promise(r => setTimeout(r, 45000))]);
     return J({ ok: true });
   }
   if (m === 'POST' && path === '/api/session/score') {
+    { const lim = aiLimited(env, user.uid); if (lim) return lim; }
     const model = (await body()).model;
-    await Promise.race([scoreRun(env, st, typeof model === 'string' ? model.trim() : null).catch(e => console.error('day scoring failed:', e.message)), new Promise(r => setTimeout(r, 45000))]);
+    await Promise.race([scoreRun(env, st, typeof model === 'string' ? model.trim() : null, scope).catch(e => console.error('day scoring failed:', e.message)), new Promise(r => setTimeout(r, 45000))]);
     return J({ ok: true });
   }
   if (m === 'GET' && path === '/api/profiles') {
@@ -275,10 +323,11 @@ async function route(req, env, ctx, user, token) {
       if (!t) return E(404, 'thread not found');
       return J({ thread: threadOut(t), messages: (await st.messages.list(t.id)).sort(byTime('createdAt')).map(msgOut) });
     }
-    if (m === 'DELETE') { await st.threads.remove(mt[1]); return J({ ok: true }); }
+    if (m === 'DELETE') { const ids = await st.threads.remove(mt[1]); ctx.waitUntil(M.removeIds(env, scope, 'chat', ids).catch(() => { })); return J({ ok: true }); }
   }
 
   if (m === 'POST' && path === '/api/tip') {
+    { const lim = aiLimited(env, user.uid); if (lim) return lim; }
     const { profile, topic } = await body();
     if (!profile) return J({ tip: null });
     try {
@@ -290,10 +339,15 @@ async function route(req, env, ctx, user, token) {
     } catch { return J({ tip: null }); }
   }
 
+  if (m === 'POST' && path === '/api/memory/reindex') {
+    { const lim = aiLimited(env, user.uid); if (lim) return lim; }
+    return J({ ok: true, indexed: await M.reindex(env, st, scope) });
+  }
+
   if (m === 'POST' && path === '/api/chat') {
     const w = retryAfter(user.uid, 'llm', Number(env.CHAT_RATE_PER_MINUTE) || 30);
     if (w) return tooMany(w);
-    return chat(req, env, ctx, st);
+    return chat(req, env, ctx, st, scope);
   }
 
   // voice (Whisper/Kokoro) is local-only and not part of the Worker

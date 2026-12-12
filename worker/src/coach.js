@@ -8,7 +8,14 @@ const dur = m => Math.floor(m / 60) + 'h ' + pad(m % 60) + 'm';
 const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
 const isYmd = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(new Date(v + 'T00:00:00'));
 // calendar date of an entry: its stored date, else the Mongo timestamp (createdAt)
-const dateOf = r => r.date || (r.createdAt ? ymd(new Date(r.createdAt)) : null);
+const startDate = r => r.date || (r.createdAt ? ymd(new Date(r.createdAt)) : null);
+// a sleep that runs past midnight belongs to the day you wake up (same rule as the UI)
+const dateOf = r => {
+  const d = startDate(r);
+  if (!d || r.type !== 'sleep' || !((+r.start || 0) + (+r.dur || 0) > 1440)) return d;
+  const t = new Date(d + 'T00:00:00Z'); t.setUTCDate(t.getUTCDate() + 1);
+  return t.toISOString().slice(0, 10);
+};
 const pick = (o, ks) => Object.fromEntries(ks.filter(k => o[k] !== undefined).map(k => [k, o[k]]));
 
 function enrich(r) {
@@ -143,4 +150,4 @@ export async function sigOf(list) {
 }
 export const REPLY_DEFAULT = 400, REPLY_MAX = 5000;
 export const LONG_ASK = /\b(detail(ed|s)?|in[- ]depth|step[- ]by[- ]step|full|complete|comprehensive|thorough|plan|schedule|routine|program|meal[- ]?prep|menu|report|breakdown|weekly|week|explain)\b/i;
-export { pad, ymd, isYmd, dateOf, pick, enrich, whenText, systemPrompt, buildContext, SCORE_FMT, clamp, dayTotals, heuristicScore, TOPIC_PROMPTS, dur };
+export { pad, ymd, isYmd, dateOf, startDate, pick, enrich, whenText, systemPrompt, buildContext, SCORE_FMT, clamp, dayTotals, heuristicScore, TOPIC_PROMPTS, dur };

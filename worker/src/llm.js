@@ -27,6 +27,20 @@ export async function listModels(env) {
 }
 export const pickModel = async env => (await listModels(env)).find(m => !/embed|whisper|tts/i.test(m)) || null;
 
+// context window of a model, read from LiteLLM /model/info (max_input_tokens, or num_ctx set in litellm.yaml); 0 when unknown
+let infoCache = { at: 0, map: new Map() };
+export async function modelWindow(env, model) {
+  if (Date.now() - infoCache.at > 600000) {
+    const map = new Map();
+    try {
+      const r = await fetch(await url(env, '/model/info'), { headers: headers(env), signal: AbortSignal.timeout(5000) });
+      if (r.ok) for (const m of (await r.json()).data || []) if (m.model_name) map.set(m.model_name, Number(m.litellm_params?.num_ctx || m.model_info?.max_input_tokens || m.model_info?.max_tokens) || 0);
+    } catch { }
+    infoCache = { at: Date.now(), map };
+  }
+  return infoCache.map.get(model) || 0;
+}
+
 // OpenAI message content: Ollama-style base64 images become data URLs
 export function toOpenAI(messages) {
   return messages.map(m => !m.images?.length ? { role: m.role, content: m.content } : {
