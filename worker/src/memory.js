@@ -17,6 +17,11 @@ async function embed(env, texts) {
 
 export async function upsert(env, scope, items) {
   if (!ready(env) || !items.length) return;
+  // Free plan stores 5M dimensions (~6,500 vectors of 768) per account: past the cap only profile/score updates are kept, so the index never fills up
+  try {
+    const cap = Number(env.MEM_MAX_VECTORS ?? 6000), n = env.MEM.describe ? (await env.MEM.describe()).vectorCount : 0;
+    if (n >= cap) { items = items.filter(i => i.kind === 'profile' || i.kind === 'score'); if (!items.length) return; }
+  } catch { }
   const vecs = await embed(env, items.map(i => i.text));
   const rows = await Promise.all(items.map(async (it, k) => ({
     id: await vid(scope, it.kind, it.id), values: vecs[k],
@@ -50,13 +55,13 @@ export function recordItem(r) {
 }
 export const scoreItem = s => ({ kind: 'score', id: s.date, date: s.date, text: `${s.date}: day health score ${s.score}/100. ${s.note || ''}` });
 export const profileItem = p => ({ kind: 'profile', id: 'current', text: 'Profile: ' + [p.age != null && `age ${p.age}`, p.gender, p.weight_kg && `${p.weight_kg} kg`, p.height_cm && `${p.height_cm} cm`, p.bmi && `BMI ${p.bmi}`, p.conditions && `conditions: ${p.conditions}`, p.medical_history && `history: ${p.medical_history}`].filter(Boolean).join(', ') });
-export const chatItem = (id, q, a, date, thread) => ({ kind: 'chat', id, date, thread, text: `${date || ''} user asked: ${String(q).replace(/\s+/g, ' ').slice(0, 250)} | coach answered: ${String(a).replace(/\s+/g, ' ').slice(0, 400)}` });
+export const chatItem = (id, q, a, date, thread) => ({ kind: 'chat', id, date, thread, text: `${date || ''} user asked: ${String(q).replace(/\s+/g, ' ').slice(0, 250)} | coach answered: ${String(a).replace(/\s+/g, ' ').slice(0, 250)}` });
 
 // first-time (or manual) indexing of what already exists; chats are indexed as they happen
 export async function reindex(env, st, scope) {
   if (!ready(env)) return 0;
   const [p, rs, sc] = await Promise.all([st.profile.get(), st.records.list(), st.scores.list()]);
-  const items = [...(p ? [profileItem(p)] : []), ...sc.slice(-120).map(scoreItem), ...rs.sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 400).map(recordItem)];
+  const items = [...(p ? [profileItem(p)] : []), ...sc.slice(-60).map(scoreItem), ...rs.sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 250).map(recordItem)];
   await upsert(env, scope, items);
   await env.CONFIG?.put('mem:' + scope, '1');
   return items.length;

@@ -356,8 +356,16 @@ async function route(req, env, ctx, user, token) {
   return E(404, 'not found');
 }
 
+// every API response (JSON, text, streams) carries these; the body is passed through untouched so streaming still works
+const SEC = { 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'", 'X-Frame-Options': 'DENY', 'Permissions-Policy': 'camera=(), microphone=(), geolocation=()', 'Cross-Origin-Resource-Policy': 'same-origin' };
+const secure = res => { const h = new Headers(res.headers); for (const k in SEC) h.set(k, SEC[k]); return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h }); };
+
 export default {
-  async fetch(req, env, ctx) {
+  async fetch(req, env, ctx) { return secure(await handle(req, env, ctx)); }
+};
+
+const handle = async (req, env, ctx) => {
+  {
     const url = new URL(req.url);
     if (!url.pathname.startsWith('/api/')) return new Response('not found', { status: 404 });
     if (req.method === 'OPTIONS') return new Response(null, { status: 204 });

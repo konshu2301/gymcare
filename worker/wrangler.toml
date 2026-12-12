@@ -2,6 +2,10 @@ name = "gymcare"
 main = "src/index.js"
 compatibility_date = "2026-06-01"
 
+[observability]
+enabled = true
+head_sampling_rate = 1
+
 # API only: the UI ships with the desktop app (../local-ui.js)
 
 [vars]
@@ -28,3 +32,6 @@ binding = "AI"
 [[vectorize]]
 binding = "MEM"
 index_name = "gymcare-memory"
+
+# Free-plan guard: Vectorize free stores 5M dimensions (~6,500 vectors of 768); stop adding past this
+# [vars] MEM_MAX_VECTORS = "6000"
