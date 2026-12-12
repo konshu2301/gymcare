@@ -6,11 +6,11 @@ The existing Electron UI and local MongoDB API are not switched to this service 
 
 ## Quick setup
 
-1. Install and log in: `gcloud auth login`, `firebase login`.
-2. `cp gcp/.env.example gcp/.env` and set `PROJECT_ID` (billing must be enabled on the project).
-3. `bash gcp/setup.sh`. It enables the APIs, creates Firestore in `asia-south1` (Mumbai), deploys rules and indexes, turns on the 3-day TTL policies and point-in-time recovery, builds and deploys Cloud Run, and prints the service URL.
-4. Firebase console, Authentication, Sign-in method: enable Email/Password.
-5. Optional: register the desktop app in Firebase App Check, then set `REQUIRE_APP_CHECK=true` in `gcp/.env` and re-run the script.
+One command does everything: `bash gcp/setup.sh`.
+
+It installs the Google Cloud CLI if missing (into `~/google-cloud-sdk`), opens browser logins for `gcloud` and `firebase`, creates the project, links billing, adds Firebase, turns on Email/Password sign-in, creates Firestore in `asia-south1` (Mumbai) with deny-all rules, indexes, 3-day TTL and point-in-time recovery, builds and deploys Cloud Run, sets a budget alert, and checks `/healthz`. It saves the client login config to `gcp/firebase-web-config.json`.
+
+It asks only for what is missing: a project id and a billing account. Pre-fill them (and other options) in `gcp/.env` (copy `gcp/.env.example`). Safe to re-run; finished steps are skipped.
 
 No credentials live in the repo or the image. The service uses its Cloud Run service account. Only `gcp/.env` (git-ignored) holds your project id.
 
