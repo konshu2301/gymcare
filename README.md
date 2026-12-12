@@ -31,6 +31,7 @@ GymCare is not a medical device. Its scores and advice are not a substitute for 
 | `public/studio.html` | Studio interface |
 | `public/fonts/` | Poppins fonts |
 | `gymcare.sh` | Linux launcher |
+| `gcp-api.js`, `gcp/` | GCP Cloud Run API foundation (not yet connected to the desktop UI) |
 
 ## Requirements
 - Node.js and npm
@@ -58,6 +59,9 @@ GymCare is not a medical device. Its scores and advice are not a substitute for 
 
 ## Data
 Data is stored in your local MongoDB. Sessions you do not save are purged about 3 days after creation.
+
+## GCP API foundation
+An initial Firebase Authentication and Cloud Firestore API is available for a future cloud-backed release. The existing Electron app still uses its local MongoDB API; the GCP service is not yet integrated with its sign-in or data flows. See [`gcp/README.md`](gcp/README.md) for deployment notes. Do not deploy it with real health data until the client integration and security review are complete.
 
 ## Security and licence
 See [SECURITY.md](SECURITY.md) before running. Proprietary software, all rights reserved: see [LICENSE](LICENSE). Poppins fonts have their own licence (SIL Open Font License).

@@ -7,11 +7,14 @@
   "scripts": {
     "start": "node server.js",
     "desktop": "electron main.js --no-sandbox",
-    "app": "./gymcare.sh"
+    "app": "./gymcare.sh",
+    "start:gcp": "node gcp-api.js",
+    "test": "node --test"
   },
   "dependencies": {
     "@fastify/cors": "^11.3.0",
-    "fastify": "^5.12.5",
+    "fastify": "^5.12.9",
+    "firebase-admin": "^14.6.0",
     "mongodb": "^6.8.0"
   },
   "devDependencies": {

@@ -1,0 +1,13 @@
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - -f
+      - gcp/Dockerfile
+      - -t
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/gymcare/gymcare-api
+      - .
+images:
+  - ${_REGION}-docker.pkg.dev/$PROJECT_ID/gymcare/gymcare-api
+substitutions:
+  _REGION: us-central1
