@@ -64,3 +64,19 @@ GymCare is not a medical device. Its scores and advice are not a substitute for 
 - A Cloudflare account with Workers, KV, Vectorize and Workers AI (all available on the free plan).
 - A machine for the model with Ollama, LiteLLM, `cloudflared`, `curl` and `openssl`, and a LiteLLM config at `~/litellm.yaml`.
 - Linux for `gymcare.sh`. The Electron app itself is plain Node code.
+
+## Run the desktop app
+
+```
+npm install
+npm run desktop        # same as: electron main.js --no-sandbox
+npm run app            # Linux launcher (starts the Ollama service if there is one)
+```
+
+The app opens to the hosted Worker at `https://gymcare.gymcare.workers.dev`. To use your own deployment, set `GYMCARE_REMOTE` to its origin. Only plain `https://` origins are accepted, so tokens never travel over http:
+
+```
+GYMCARE_REMOTE=https://your-worker.example.workers.dev npm run desktop
+```
+
+`Ctrl+Shift+L` signs out and returns to the lock screen. Only one window can be open at a time.
