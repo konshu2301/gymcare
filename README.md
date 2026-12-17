@@ -39,12 +39,25 @@ Voice input and spoken replies are not available in the cloud version.
 
 ## Architecture
 
-```
-Electron app  ──HTTPS /api/*──►  Cloudflare Worker  ──tunnel──►  LiteLLM ──► Ollama
-     │                                  │                        (your machine)
-     └─ Google sign-in                  ├─ Firestore (as the signed-in user)
-                                        ├─ Workers AI and Vectorize (memory)
-                                        └─ Workers KV (tunnel address)
+```mermaid
+flowchart LR
+  APP["Electron app"]
+  AUTH["Google sign-in and<br/>Firebase Authentication"]
+  WK["Cloudflare Worker<br/>/api/*"]
+  FS[("Cloud Firestore")]
+  MEM["Workers AI and Vectorize<br/>memory"]
+  KV[("Workers KV<br/>tunnel address")]
+
+  subgraph host["Your model machine"]
+    LLM["LiteLLM"] --> OLL["Ollama"]
+  end
+
+  APP -->|"sign in"| AUTH
+  APP -->|"HTTPS"| WK
+  WK -->|"as the signed-in user"| FS
+  WK --> MEM
+  WK --> KV
+  WK -->|"Cloudflare Tunnel"| LLM
 ```
 
 The interface ships with the desktop app; the Worker serves only the API. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full diagram, services, main flows and trust boundaries.
