@@ -68,29 +68,36 @@ The interface ships with the desktop app; the Worker serves only the API. See [d
 This is how a request travels from the user to the backend, and which credential is checked at each step.
 
 ```mermaid
-sequenceDiagram
-  actor U as User
-  participant A as Electron app
-  participant G as Google and Firebase Auth
-  participant W as Cloudflare Worker
-  participant F as Firestore
-  participant M as LiteLLM and Ollama
+flowchart LR
+  U(["User"]) -->|"1. use"| APP["Electron app"]
+  APP -->|"2. sign in"| AUTH["Google and<br/>Firebase Auth"]
+  APP -->|"3. request + ID token"| WK{"Cloudflare Worker<br/>verify and rate limit"}
 
-  U->>A: Sign in
-  A->>G: OAuth 2.0 with PKCE (system browser)
-  G-->>A: Firebase ID token and refresh token
-  U->>A: Send a chat message
-  A->>W: POST /api/chat with the ID token
-  W->>W: Verify token and apply rate limits
-  W->>F: Read profile and logs with the user's token
-  F-->>W: Data allowed by the security rules
-  Note over W: Search memory in the user's scope
-  W->>M: Prompt with the model key, through the tunnel
-  M-->>W: Streamed reply
-  W-->>A: Streamed reply
-  A-->>U: Show the reply
-  W->>F: Save the messages with the user's token
+  WK -->|"4. read and write"| FS[("Firestore<br/>security rules")]
+  WK -->|"5. search"| MEM["Workers AI<br/>and Vectorize"]
+  WK -->|"6. get address"| KV[("Workers KV")]
+  WK -->|"7. prompt + model key"| TUN["Cloudflare Tunnel"]
+  TUN --> LLM["LiteLLM"] --> OLL["Ollama"]
+
+  AUTH -.->|"tokens"| APP
+  FS -.->|"profile and logs"| WK
+  MEM -.->|"related history"| WK
+  KV -.->|"tunnel URL"| WK
+  OLL -.->|"reply"| LLM -.-> TUN -.-> WK
+  WK -.->|"streamed reply"| APP
+  APP -.->|"answer"| U
+
+  classDef client fill:#e8f0fe,stroke:#4285f4,color:#111
+  classDef edge fill:#fff1e0,stroke:#f6821f,color:#111
+  classDef data fill:#e6f4ea,stroke:#34a853,color:#111
+  classDef model fill:#f3e8fd,stroke:#8e44ad,color:#111
+  class U,APP client
+  class WK,MEM,KV,TUN edge
+  class AUTH,FS data
+  class LLM,OLL model
 ```
+
+Solid arrows are requests and dotted arrows are responses. The numbers show the main order.
 
 ### Identities and credentials
 
