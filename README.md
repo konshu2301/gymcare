@@ -176,3 +176,16 @@ All routes are under `/api` and need a signed-in user. Mutating requests from an
 | `/api/transcribe`, `/api/tts` | Return 501: voice is not in the cloud version |
 
 The active family profile is chosen by the `gc_profile` cookie; an unknown id falls back to the account's own profile.
+
+## How chat and memory work
+
+Each chat message is sent as a fresh, API-style request. The model's context is built from:
+
+1. The coach prompt, the profile, the day's log and the last seven scores, rebuilt for every message.
+2. The most recent turns of the thread, up to a quarter of the context window.
+3. Relevant older profile, log, score and chat items found by search, up to about 12% of the window.
+4. Your message, with pasted files taking up to half the window.
+
+The rest is kept free for the reply. The window is the model's own limit (read from LiteLLM) or the Engine setting if smaller. If a message and the logs cannot fit, the app says so instead of cutting silently.
+
+Memory is stored as small text chunks in Vectorize, embedded with Workers AI. Each vector is tagged with a hashed per-profile scope and every search filters on it, so one family member's memory is never used for another. Deleting a record, a thread or a family member removes their vectors too.
