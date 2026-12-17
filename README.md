@@ -208,3 +208,17 @@ Each day with entries gets a score from 0 to 100 and a note of at most 16 words.
 - **The desktop app** runs with context isolation and a sandboxed page. It stays on its own origin, opens no extra windows, and the page cannot reach Node.
 - **Secrets** (`.env*`, `.dev.vars`, keys) are git-ignored, and CI scans for committed keys.
 - **Health data is sensitive.** Review the privacy rules that apply to you before inviting other users.
+
+## Tests and CI
+
+```
+cd worker && npm test          # memory and family-profile tests, with mocked Firestore, LiteLLM, Workers AI and Vectorize
+cd worker && npm run lint      # syntax check
+npm test                       # Firestore rules tests (needs the Firestore emulator, which needs Java)
+```
+
+GitHub Actions (`.github/workflows/ci.yml`) runs on pull requests and pushes to `main`: syntax check, tests and a bundle dry run, plus a scan for committed secrets. A push to `main` that passes then deploys the Worker and smoke-tests it: an unauthenticated chat request must return 401 with the security headers. Dependabot updates the Worker's npm packages weekly and GitHub Actions monthly.
+
+## Licence
+
+Proprietary software, all rights reserved: see [LICENSE](LICENSE). The Poppins fonts and other third-party components keep their own licences.
