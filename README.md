@@ -13,6 +13,7 @@ GymCare is an Electron app backed by a Cloudflare Worker, with Firebase for sign
 
 - [Features](#features)
 - [Architecture](#architecture)
+- [Identity and access](#identity-and-access)
 - [Getting started](#getting-started)
 - [Deploy your own backend](#deploy-your-own-backend)
 - [Configuration](#configuration)
@@ -61,6 +62,52 @@ flowchart LR
 ```
 
 The interface ships with the desktop app; the Worker serves only the API. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full diagram, services, main flows and trust boundaries.
+
+## Identity and access
+
+This is how a request travels from the user to the backend, and which credential is checked at each step.
+
+```mermaid
+sequenceDiagram
+  actor U as User
+  participant A as Electron app
+  participant G as Google and Firebase Auth
+  participant W as Cloudflare Worker
+  participant F as Firestore
+  participant M as LiteLLM and Ollama
+
+  U->>A: Sign in
+  A->>G: OAuth 2.0 with PKCE (system browser)
+  G-->>A: Firebase ID token and refresh token
+  U->>A: Send a chat message
+  A->>W: POST /api/chat with the ID token
+  W->>W: Verify token and apply rate limits
+  W->>F: Read profile and logs with the user's token
+  F-->>W: Data allowed by the security rules
+  Note over W: Search memory in the user's scope
+  W->>M: Prompt with the model key, through the tunnel
+  M-->>W: Streamed reply
+  W-->>A: Streamed reply
+  A-->>U: Show the reply
+  W->>F: Save the messages with the user's token
+```
+
+### Identities and credentials
+
+| Caller | Calls | Credential | Where it is kept |
+| --- | --- | --- | --- |
+| User, through the app | Google and Firebase Auth | Google account, OAuth with PKCE | Refresh token encrypted by the OS keyring |
+| App | Worker | Firebase ID token in an `HttpOnly`, `SameSite=Strict` cookie | Electron session |
+| Worker | Firestore | The same user ID token | Not stored by the Worker beyond the request and a short verification cache |
+| Worker | LiteLLM | `LITELLM_API_KEY` | Worker secret and the model machine |
+| GitHub Actions | Cloudflare | `CLOUDFLARE_API_TOKEN` | GitHub Actions secret |
+
+### Authentication and authorization
+
+1. **Token verification.** On every API request, the Worker checks the token's RS256 signature, audience, issuer, expiry and user ID.
+2. **Data access.** The Worker uses no service account for user data. Firestore rules allow each user to reach only `users/{uid}/...`.
+3. **Family profiles.** These are sub-profiles of one account, not separate logins. The account owner can access all of them.
+4. **Token lifetime.** ID tokens last about an hour, and the app refreshes them automatically. Signing out removes the cookie and the stored refresh token.
 
 ## Getting started
 
