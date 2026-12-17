@@ -14,3 +14,5 @@ GymCare is a small Electron app. Its API runs on a Cloudflare Worker, accounts a
 - **Family profiles:** extra profiles under one account (up to 8 by default), each with its own data, scores, chats and memory.
 - **Chat threads:** titles are written for you after the first message; a thread can be tied to a calendar day.
 - **Voice** (speech to text and spoken replies) is not available in the cloud version.
+
+GymCare is not a medical device. Its scores and advice are not a substitute for a doctor.
