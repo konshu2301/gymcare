@@ -189,3 +189,12 @@ Each chat message is sent as a fresh, API-style request. The model's context is 
 The rest is kept free for the reply. The window is the model's own limit (read from LiteLLM) or the Engine setting if smaller. If a message and the logs cannot fit, the app says so instead of cutting silently.
 
 Memory is stored as small text chunks in Vectorize, embedded with Workers AI. Each vector is tagged with a hashed per-profile scope and every search filters on it, so one family member's memory is never used for another. Deleting a record, a thread or a family member removes their vectors too.
+
+## How days are scored
+
+Each day with entries gets a score from 0 to 100 and a note of at most 16 words.
+
+- A fallback score is always computed from the numbers: sleep (30 points, best near 8 hours), activity (25, up to 30 minutes), water (20, about 35 ml per kg), and food (25, calories in range plus protein).
+- When a model is available, it rates the day too. A small score on a 1-10 scale is converted, and the final score blends the two (70% model, 30% fallback). If they differ by more than 40 points, they are averaged.
+- Only days whose entries changed are re-scored, at most 20 per run and the latest 31 days.
+- Until scoring finishes, the calendar shows the fallback score, marked as a quick estimate.
