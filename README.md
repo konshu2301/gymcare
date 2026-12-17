@@ -198,3 +198,13 @@ Each day with entries gets a score from 0 to 100 and a note of at most 16 words.
 - When a model is available, it rates the day too. A small score on a 1-10 scale is converted, and the final score blends the two (70% model, 30% fallback). If they differ by more than 40 points, they are averaged.
 - Only days whose entries changed are re-scored, at most 20 per run and the latest 31 days.
 - Until scoring finishes, the calendar shows the fallback score, marked as a quick estimate.
+
+## Data, privacy and security
+
+- **Your data** is in Firestore under your own account: `users/{uid}/...`, and `users/{uid}/members/{id}/...` for family profiles.
+- **Rules are strict.** Only the owner can read or write. Every write is checked for allowed fields, types, ranges and sizes, and for server-set timestamps.
+- **Unsaved chats expire.** They carry an `expiresAt` about 3 days out (the rules allow at most 4) and rely on a Firestore TTL policy to be deleted.
+- **The Worker** verifies each Firebase ID token itself, applies per-user rate limits, rejects oversized bodies and cross-origin writes, and adds `X-Frame-Options: DENY`, a `default-src 'none'` content security policy and other headers to every API response.
+- **The desktop app** runs with context isolation and a sandboxed page. It stays on its own origin, opens no extra windows, and the page cannot reach Node.
+- **Secrets** (`.env*`, `.dev.vars`, keys) are git-ignored, and CI scans for committed keys.
+- **Health data is sensitive.** Review the privacy rules that apply to you before inviting other users.
