@@ -155,3 +155,24 @@ Worker settings (variables in `wrangler.toml` or the dashboard; the model key is
 | `MEM_MIN_SCORE` | 0.4 | Minimum match for a memory to be used |
 
 Request size limits are 64 KB, and 8 MB for chat (which can carry images and file text).
+
+## API
+
+All routes are under `/api` and need a signed-in user. Mutating requests from another origin are refused.
+
+| Route | Purpose |
+| --- | --- |
+| `GET /api/state` | Profile, records, threads, the latest thread's messages and the model list |
+| `PUT /api/profile` | Save the profile (BMI is computed) |
+| `POST /api/records`, `DELETE /api/records/:id` | Add or remove a sleep, activity, meals or hydration entry |
+| `GET /api/days` | Logged dates with their scores |
+| `POST /api/session/close`, `POST /api/session/score` | Score changed days with the model |
+| `GET /api/threads`, `POST /api/threads` | List or create chat threads |
+| `GET /api/threads/:id`, `DELETE /api/threads/:id` | Read or delete one thread |
+| `POST /api/chat` | Streamed coach reply |
+| `POST /api/tip` | One short health tip |
+| `POST /api/memory/reindex` | Rebuild the memory index for the active profile |
+| `GET`, `POST /api/members`, `PUT`, `DELETE /api/members/:id` | Manage family profiles |
+| `/api/transcribe`, `/api/tts` | Return 501: voice is not in the cloud version |
+
+The active family profile is chosen by the `gc_profile` cookie; an unknown id falls back to the account's own profile.
