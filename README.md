@@ -56,3 +56,11 @@ GymCare is not a medical device. Its scores and advice are not a substitute for 
 | `worker/wrangler.toml` | Worker bindings and settings |
 | `firebase/` | Firestore rules, indexes, rules tests and the sign-in config |
 | `.github/` | CI/CD workflow and Dependabot |
+
+## Requirements
+
+- Node.js 22 (what CI uses) and npm.
+- A Firebase project with Google sign-in and Firestore. The free Spark plan works.
+- A Cloudflare account with Workers, KV, Vectorize and Workers AI (all available on the free plan).
+- A machine for the model with Ollama, LiteLLM, `cloudflared`, `curl` and `openssl`, and a LiteLLM config at `~/litellm.yaml`.
+- Linux for `gymcare.sh`. The Electron app itself is plain Node code.
