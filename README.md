@@ -1,224 +1,265 @@
 # GymCare
 
-A desktop health and fitness coach. Log your sleep, activity, meals and water, get a 0-100 health score for each day, and chat with an AI coach that knows your profile and your history.
+[![CI/CD](https://github.com/konshu2301/gymcare/actions/workflows/ci.yml/badge.svg)](https://github.com/konshu2301/gymcare/actions/workflows/ci.yml)
 
-GymCare is a small Electron app. Its API runs on a Cloudflare Worker, accounts and data live in Firebase (Google sign-in and Firestore), and the language model runs on your own machine behind a Cloudflare Tunnel. Current version: see [VERSION](VERSION).
+A desktop health and fitness coach. Log sleep, activity, meals and water, get a 0-100 health score for each day, and chat with an AI coach that knows your profile and history.
+
+GymCare is an Electron app backed by a Cloudflare Worker, with Firebase for sign-in and data. The language model runs on your own machine behind a Cloudflare Tunnel. The current version is in [VERSION](VERSION).
+
+> [!IMPORTANT]
+> GymCare is not a medical device. Its scores and advice are not a substitute for a doctor.
+
+## Contents
+
+- [Features](#features)
+- [Architecture](#architecture)
+- [Getting started](#getting-started)
+- [Deploy your own backend](#deploy-your-own-backend)
+- [Configuration](#configuration)
+- [API reference](#api-reference)
+- [How it works](#how-it-works)
+- [Data, privacy and security](#data-privacy-and-security)
+- [Development](#development)
+- [Repository structure](#repository-structure)
+- [Licence](#licence)
 
 ## Features
 
-- **Profile:** age, gender, weight, height, conditions and medical history. BMI is calculated when you save.
-- **Daily log:** sleep, activity, meals (with calories and protein) and hydration.
-- **Calendar and scores:** each logged day gets a 0-100 score and a short note.
-- **AI coach chat:** streamed replies that use your profile, the day's log, your last seven scores and relevant older logs and chats. You can attach images (for vision models) and paste files as text, and turn on a model's "thinking" mode where it has one.
-- **Tips:** short, personal tips on water, food, BMI, a health fact, or a condition.
-- **Family profiles:** extra profiles under one account (up to 8 by default), each with its own data, scores, chats and memory.
-- **Chat threads:** titles are written for you after the first message; a thread can be tied to a calendar day.
-- **Voice** (speech to text and spoken replies) is not available in the cloud version.
-
-GymCare is not a medical device. Its scores and advice are not a substitute for a doctor.
-
-## How it fits together
-
-```
- Electron app (main.js)                      your model machine
-  |  UI from public/ on this computer         Ollama -> LiteLLM (port 4000)
-  |  Google sign-in (desktop-auth.js)                       ^
-  |                                                         | Cloudflare Tunnel
-  v  HTTPS, /api/* only                                     |
- Cloudflare Worker (worker/src)  ------------------------>--+
-  |-- Firebase Auth: checks the user's ID token
-  |-- Firestore (REST, as the signed-in user): profile, logs, scores, chats
-  |-- Workers AI + Vectorize: memory (embeddings and search)
-  `-- Workers KV: the current tunnel address
-```
-
-- The pages ship with the desktop app. Only `/api/*` calls go to the Worker, and the Worker serves no pages.
-- The Worker calls Firestore with the user's own token, so [`firebase/firestore.spark.rules`](firebase/firestore.spark.rules) are the real access control, not just a second check.
-- The model key exists only as a Worker secret. The app never sees it.
-
-## Repository structure
-
-| Path | Purpose |
+| Feature | Description |
 | --- | --- |
-| `main.js` | Electron shell: window, local UI server, sign-in handlers, single instance |
-| `preload.cjs` | Allow-listed bridge between the page and Electron (no Node access in the page) |
-| `desktop-auth.js` | Google sign-in (loopback and PKCE) and Firebase token handling |
-| `public/` | The interface (`index.html`), logo and Poppins fonts |
-| `gymcare.sh` | Linux launcher |
-| `worker/src/index.js` | API routes, rate limits, security headers, chat and day scoring |
-| `worker/src/auth.js` | Firebase ID token verification (RS256, WebCrypto) |
-| `worker/src/store.js` | Firestore REST client |
-| `worker/src/llm.js` | LiteLLM client (OpenAI-compatible), model list and context windows |
-| `worker/src/memory.js` | Memory: embeddings and Vectorize search |
-| `worker/src/coach.js` | Coach prompt, context builder and the fallback score |
-| `worker/test/` | Worker tests (memory, family profiles) |
-| `worker/llm-host.sh`, `tunnel.sh`, `rotate-key.sh` | Model host, tunnel and key rotation scripts |
-| `worker/wrangler.toml` | Worker bindings and settings |
-| `firebase/` | Firestore rules, indexes, rules tests and the sign-in config |
-| `.github/` | CI/CD workflow and Dependabot |
+| Profile | Age, gender, weight, height, conditions and medical history. BMI is calculated on save. |
+| Daily log | Sleep, activity, meals (calories and protein) and hydration. |
+| Calendar and scores | A 0-100 score and a short note for each logged day. |
+| AI coach | Streamed replies based on your profile, logs, recent scores and relevant history. Supports file text, images (vision models) and "thinking" mode (where the model has it). |
+| Tips | Short, personal tips on water, food, BMI, health facts or a condition. |
+| Family profiles | Extra profiles under one account (8 by default), each with its own data, scores, chats and memory. |
+| Chat threads | Automatic titles; a thread can be tied to a calendar day. |
 
-## Requirements
+Voice input and spoken replies are not available in the cloud version.
 
-- Node.js 22 (what CI uses) and npm.
-- A Firebase project with Google sign-in and Firestore. The free Spark plan works.
-- A Cloudflare account with Workers, KV, Vectorize and Workers AI (all available on the free plan).
-- A machine for the model with Ollama, LiteLLM, `cloudflared`, `curl` and `openssl`, and a LiteLLM config at `~/litellm.yaml`.
-- Linux for `gymcare.sh`. The Electron app itself is plain Node code.
-
-## Run the desktop app
+## Architecture
 
 ```
+Electron app  ──HTTPS /api/*──►  Cloudflare Worker  ──tunnel──►  LiteLLM ──► Ollama
+     │                                  │                        (your machine)
+     └─ Google sign-in                  ├─ Firestore (as the signed-in user)
+                                        ├─ Workers AI and Vectorize (memory)
+                                        └─ Workers KV (tunnel address)
+```
+
+The interface ships with the desktop app; the Worker serves only the API. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full diagram, services, main flows and trust boundaries.
+
+## Getting started
+
+### Prerequisites
+
+- Node.js 22 (the version CI uses) and npm
+- A Google OAuth client of type "Desktop app", for the Firebase project the Worker accepts
+- Linux, if you use the `gymcare.sh` launcher
+
+### 1. Install
+
+```bash
+git clone https://github.com/konshu2301/gymcare.git
+cd gymcare
 npm install
-npm run desktop        # same as: electron main.js --no-sandbox
-npm run app            # Linux launcher (starts the Ollama service if there is one)
 ```
 
-The app opens to the hosted Worker at `https://gymcare.gymcare.workers.dev`. To use your own deployment, set `GYMCARE_REMOTE` to its origin. Only plain `https://` origins are accepted, so tokens never travel over http:
+### 2. Configure sign-in
 
+Set these in the environment, or create `firebase/.env` (git-ignored):
+
+```bash
+CLIENT_ID=your-oauth-client-id
+CLIENT_SECRET=your-oauth-client-secret
 ```
+
+The Firebase web config is read from `firebase/firebase-web-config.json`.
+
+### 3. Run
+
+```bash
+npm run desktop   # start Electron
+npm run app       # Linux launcher; also starts the Ollama service if present
+```
+
+The app connects to `https://gymcare.gymcare.workers.dev` by default. To use your own deployment, set an `https://` origin:
+
+```bash
 GYMCARE_REMOTE=https://your-worker.example.workers.dev npm run desktop
 ```
 
-`Ctrl+Shift+L` signs out and returns to the lock screen. Only one window can be open at a time.
+Press `Ctrl+Shift+L` to sign out. Only one window can be open at a time.
 
-## Sign-in
+## Deploy your own backend
 
-Sign-in runs in the Electron main process, so the page never sees a token. The app opens Google's sign-in in your browser (OAuth 2.0 loopback with PKCE), then exchanges the result with Firebase Auth. The Worker receives the Firebase ID token as a cookie.
+You need a Firebase project (the free Spark plan works), a Cloudflare account (the free plan covers Workers, KV, Vectorize and Workers AI) and a machine to run the model.
 
-Set these before the first run, in the environment or in `firebase/.env` (git-ignored; start from [`firebase/.env.example`](firebase/.env.example)):
+### 1. Firebase
 
-| Variable | Purpose |
-| --- | --- |
-| `CLIENT_ID`, `CLIENT_SECRET` | Your Google OAuth client for a desktop app |
+Enable Google sign-in and Firestore, and replace `firebase/firebase-web-config.json` with your project's web config. Then publish the rules and indexes from the repository root:
 
-The Firebase web config (including the API key) is read from `firebase/firebase-web-config.json`.
-
-The refresh token is kept only if the operating system has a real keyring, and it is stored encrypted. Without one (for example, Linux with no keyring), you sign in again on each start.
-
-## Model host
-
-The model runs on your machine, not in the cloud. `worker/llm-host.sh` starts everything the Worker needs:
-
+```bash
+npx firebase-tools deploy --only firestore --config firebase.spark.json --project <your-project-id>
 ```
+
+Add a Firestore TTL policy on the `expiresAt` field so that unsaved chats are deleted.
+
+### 2. Cloudflare resources
+
+```bash
+cd worker
+npm ci
+npx wrangler login
+npx wrangler kv namespace create CONFIG
+npx wrangler vectorize create gymcare-memory --dimensions=768 --metric=cosine
+npx wrangler vectorize create-metadata-index gymcare-memory --property-name=scope --type=string
+```
+
+Create the metadata index before any data is stored: memory searches filter on `scope`.
+
+In `wrangler.toml`, set `FIREBASE_PROJECT_ID` to your project and the KV `id` to the one printed above.
+
+### 3. Worker
+
+```bash
+npx wrangler secret put LITELLM_API_KEY
+npx wrangler deploy
+```
+
+### 4. Model host
+
+On the model machine, install Ollama, LiteLLM, `cloudflared`, `curl` and `openssl`, add a LiteLLM config at `~/litellm.yaml`, and sign in to Wrangler. Then run:
+
+```bash
 cd worker
 ./llm-host.sh
 ```
 
-It starts Ollama if it is not running, starts LiteLLM on `127.0.0.1:4000`, opens a Cloudflare quick tunnel, and writes the tunnel's address to Workers KV (`litellm_url`). The Worker picks up the new address within about a minute, so the random tunnel URL never needs a redeploy. The first run also creates a LiteLLM key and saves it as the Worker secret. Ctrl+C stops LiteLLM and the tunnel.
+The script starts Ollama (if needed) and LiteLLM on `127.0.0.1:4000`, opens a Cloudflare quick tunnel and writes its address to Workers KV. The Worker picks up the new address within about a minute, with no redeploy. On first run it also creates a LiteLLM key and saves it as the Worker secret. `Ctrl+C` stops LiteLLM and the tunnel.
 
-Related scripts:
+| Script | Purpose |
+| --- | --- |
+| `llm-host.sh` | Start the whole model host |
+| `tunnel.sh` | Start only the tunnel, with LiteLLM already running |
+| `rotate-key.sh` | Write a new key to `~/litellm.yaml` and the Worker secret; restart LiteLLM afterwards |
 
-- `tunnel.sh` starts only the tunnel, if LiteLLM is already running. It also creates the KV namespace the first time.
-- `rotate-key.sh` creates a new key, writes it to `~/litellm.yaml` and into the Worker secret, and never prints it. Restart LiteLLM afterwards.
-
-Environment variables for the scripts: `LITELLM_PORT` (4000), `LITELLM_CONFIG` (`~/litellm.yaml`), `LITELLM_BIN`, `OLLAMA_URL`.
-
-## Deploy the Worker
-
-```
-cd worker
-npm ci
-npx wrangler secret put LITELLM_API_KEY     # the key LiteLLM expects
-npx wrangler deploy
-```
-
-`wrangler.toml` already declares what the Worker uses:
-
-- `FIREBASE_PROJECT_ID`: the Firebase project whose tokens are accepted.
-- `CONFIG`: a KV namespace that holds the tunnel address.
-- `AI` and `MEM`: Workers AI and the `gymcare-memory` Vectorize index for memory. Create the index with 768 dimensions (bge-base embeddings) before the first deploy.
-- `RL`: a global per-user rate limit of 120 requests a minute.
-- Observability is on, with full sampling.
-
-Publish the Firestore rules and indexes from `firebase/` to your Firebase project, and add a Firestore TTL policy on `expiresAt` so unsaved chats are deleted.
-
-Pushes to `main` deploy automatically (see Tests and CI).
-
-For local development, copy `worker/.dev.vars.example` to `worker/.dev.vars` and run `npm run dev`.
+The scripts read `LITELLM_PORT`, `LITELLM_CONFIG`, `LITELLM_BIN` and `OLLAMA_URL`.
 
 ## Configuration
 
-Worker settings (variables in `wrangler.toml` or the dashboard; the model key is a secret):
+Worker variables are set in `wrangler.toml` or the Cloudflare dashboard.
 
 | Name | Default | Purpose |
 | --- | --- | --- |
-| `LITELLM_API_KEY` | none (required) | Secret. Key for the model server |
+| `FIREBASE_PROJECT_ID` | set in `wrangler.toml` | Firebase project whose tokens are accepted |
+| `LITELLM_API_KEY` | required (secret) | Key for the model server |
 | `LITELLM_URL` | none | Fallback model address if KV has none |
-| `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET` | none | Only if the tunnel hostname is behind Cloudflare Access |
-| `SCORE_MODEL`, `TIP_MODEL` | first chat model | Override the models for day scoring and tips |
+| `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET` | none | Needed only if the tunnel is behind Cloudflare Access |
+| `SCORE_MODEL`, `TIP_MODEL` | first chat model | Models for day scoring and tips |
 | `RATE_LIMIT_PER_MINUTE` | 120 | All API calls, per user |
 | `CHAT_RATE_PER_MINUTE` | 30 | Chat messages, per user |
 | `AI_RATE_PER_MINUTE` | 6 | Tips, scoring and re-indexing, per user |
 | `MAX_MEMBERS` | 8 | Family profiles per account |
 | `MAX_RECORDS_PER_USER` | 10000 | Log entries per profile |
-| `MEM_MAX_VECTORS` | 6000 | Stops adding memory past this size (free Vectorize plan) |
+| `MEM_MAX_VECTORS` | 6000 | Memory size cap (free Vectorize plan) |
 | `MEM_MIN_SCORE` | 0.4 | Minimum match for a memory to be used |
 
-Request size limits are 64 KB, and 8 MB for chat (which can carry images and file text).
+The `RL` binding in `wrangler.toml` adds a global limit of 120 requests per user per minute. Request bodies are limited to 64 KB, or 8 MB for chat.
 
-## API
+## API reference
 
-All routes are under `/api` and need a signed-in user. Mutating requests from another origin are refused.
+All routes require a signed-in user. Mutating requests from another origin are refused.
 
 | Route | Purpose |
 | --- | --- |
-| `GET /api/state` | Profile, records, threads, the latest thread's messages and the model list |
-| `PUT /api/profile` | Save the profile (BMI is computed) |
-| `POST /api/records`, `DELETE /api/records/:id` | Add or remove a sleep, activity, meals or hydration entry |
-| `GET /api/days` | Logged dates with their scores |
-| `POST /api/session/close`, `POST /api/session/score` | Score changed days with the model |
+| `GET /api/state` | Profile, records, threads, latest messages and model list |
+| `PUT /api/profile` | Save the profile |
+| `POST /api/records`, `DELETE /api/records/:id` | Add or remove a log entry |
+| `GET /api/days` | Logged dates and scores |
+| `POST /api/session/close`, `POST /api/session/score` | Score changed days |
 | `GET /api/threads`, `POST /api/threads` | List or create chat threads |
-| `GET /api/threads/:id`, `DELETE /api/threads/:id` | Read or delete one thread |
+| `GET /api/threads/:id`, `DELETE /api/threads/:id` | Read or delete a thread |
 | `POST /api/chat` | Streamed coach reply |
 | `POST /api/tip` | One short health tip |
-| `POST /api/memory/reindex` | Rebuild the memory index for the active profile |
-| `GET`, `POST /api/members`, `PUT`, `DELETE /api/members/:id` | Manage family profiles |
-| `/api/transcribe`, `/api/tts` | Return 501: voice is not in the cloud version |
+| `POST /api/memory/reindex` | Rebuild the active profile's memory index |
+| `GET /api/members`, `POST /api/members` | List or add family profiles |
+| `PUT /api/members/:id`, `DELETE /api/members/:id` | Rename or remove a family profile |
+| `/api/transcribe`, `/api/tts` | Return `501`: voice is not supported |
 
-The active family profile is chosen by the `gc_profile` cookie; an unknown id falls back to the account's own profile.
+The `gc_profile` cookie selects the active family profile. An unknown ID falls back to the account's own profile.
 
-## How chat and memory work
+## How it works
 
-Each chat message is sent as a fresh, API-style request. The model's context is built from:
+### Chat and memory
 
-1. The coach prompt, the profile, the day's log and the last seven scores, rebuilt for every message.
-2. The most recent turns of the thread, up to a quarter of the context window.
-3. Relevant older profile, log, score and chat items found by search, up to about 12% of the window.
+Each message is sent as a fresh request. The context is built from:
+
+1. The coach prompt, profile, day's log and last seven scores.
+2. Recent turns of the thread, up to a quarter of the context window.
+3. Relevant older items found by search, up to about 12% of the window.
 4. Your message, with pasted files taking up to half the window.
 
-The rest is kept free for the reply. The window is the model's own limit (read from LiteLLM) or the Engine setting if smaller. If a message and the logs cannot fit, the app says so instead of cutting silently.
+The window is the model's limit, or the app's Engine setting if smaller. If the message and logs cannot fit, the app says so instead of truncating silently.
 
-Memory is stored as small text chunks in Vectorize, embedded with Workers AI. Each vector is tagged with a hashed per-profile scope and every search filters on it, so one family member's memory is never used for another. Deleting a record, a thread or a family member removes their vectors too.
+Memory is stored as short text chunks in Vectorize, embedded with Workers AI. Every vector carries a hashed per-profile scope and every search filters on it, so one family member's memory is never used for another. Deleting a record, thread or member also removes its vectors.
 
-## How days are scored
+### Day scoring
 
 Each day with entries gets a score from 0 to 100 and a note of at most 16 words.
 
-- A fallback score is always computed from the numbers: sleep (30 points, best near 8 hours), activity (25, up to 30 minutes), water (20, about 35 ml per kg), and food (25, calories in range plus protein).
-- When a model is available, it rates the day too. A small score on a 1-10 scale is converted, and the final score blends the two (70% model, 30% fallback). If they differ by more than 40 points, they are averaged.
-- Only days whose entries changed are re-scored, at most 20 per run and the latest 31 days.
-- Until scoring finishes, the calendar shows the fallback score, marked as a quick estimate.
+| Component | Points | Target |
+| --- | --- | --- |
+| Sleep | 30 | About 8 hours |
+| Activity | 25 | Up to 30 minutes |
+| Water | 20 | About 35 ml per kg |
+| Food | 25 | Calories in range, plus protein |
+
+These points give a fallback score. When a model is available, it also rates the day, and the result is 70% model and 30% fallback. If the two differ by more than 40 points, they are averaged. Only changed days are re-scored: at most 20 per run, from the latest 31 logged days.
 
 ## Data, privacy and security
 
-- **Your data** is in Firestore under your own account: `users/{uid}/...`, and `users/{uid}/members/{id}/...` for family profiles.
-- **Rules are strict.** Only the owner can read or write. Every write is checked for allowed fields, types, ranges and sizes, and for server-set timestamps.
-- **Unsaved chats expire.** They carry an `expiresAt` about 3 days out (the rules allow at most 4) and rely on a Firestore TTL policy to be deleted.
-- **The Worker** verifies each Firebase ID token itself, applies per-user rate limits, rejects oversized bodies and cross-origin writes, and adds `X-Frame-Options: DENY`, a `default-src 'none'` content security policy and other headers to every API response.
-- **The desktop app** runs with context isolation and a sandboxed page. It stays on its own origin, opens no extra windows, and the page cannot reach Node.
-- **Secrets** (`.env*`, `.dev.vars`, keys) are git-ignored, and CI scans for committed keys.
-- **Health data is sensitive.** Review the privacy rules that apply to you before inviting other users.
+- **Storage:** data lives in Firestore under your account (`users/{uid}/...`; family profiles under `users/{uid}/members/{id}/...`).
+- **Access control:** the Worker calls Firestore with your own token, so [the security rules](firebase/firestore.spark.rules) are enforced. Only the owner can read or write, and writes are validated.
+- **Chat retention:** unsaved chats expire after about 3 days, through the Firestore TTL policy.
+- **Sign-in:** OAuth 2.0 with PKCE in the system browser. The page never sees a token. The refresh token is stored encrypted, and only when the OS has a real keyring.
+- **API:** ID tokens are verified on every request, with rate limits, size limits, cross-origin write checks and security headers.
+- **Desktop app:** context isolation and a sandboxed page with no Node.js access.
+- **Secrets:** `.env*` and `.dev.vars` files are git-ignored, and CI scans for committed keys.
 
-## Tests and CI
+Health data is sensitive. Review the privacy laws that apply to you before inviting other users.
 
+## Development
+
+For a local Worker, copy `worker/.dev.vars.example` to `worker/.dev.vars`, then run `npm run dev` in `worker/`.
+
+```bash
+cd worker && npm test       # memory and family-profile tests, with mocked services
+cd worker && npm run lint   # syntax check
+npm test                    # Firestore rules tests; needs Java and `npm install` in firebase/
 ```
-cd worker && npm test          # memory and family-profile tests, with mocked Firestore, LiteLLM, Workers AI and Vectorize
-cd worker && npm run lint      # syntax check
-npm test                       # Firestore rules tests (needs the Firestore emulator, which needs Java)
-```
 
-GitHub Actions (`.github/workflows/ci.yml`) runs on pull requests and pushes to `main`: syntax check, tests and a bundle dry run, plus a scan for committed secrets. A push to `main` that passes then deploys the Worker and smoke-tests it: an unauthenticated chat request must return 401 with the security headers. Dependabot updates the Worker's npm packages weekly and GitHub Actions monthly.
+On pull requests and pushes to `main`, [GitHub Actions](.github/workflows/ci.yml) runs the syntax check, tests, a bundle dry run and a secret scan. A passing push to `main` deploys the Worker and runs a smoke test. Dependabot checks for updates.
+
+## Repository structure
+
+| Path | Purpose |
+| --- | --- |
+| `main.js`, `preload.cjs` | Electron shell and the allow-listed page bridge |
+| `desktop-auth.js` | Google sign-in and Firebase token handling |
+| `public/` | Interface, logo and fonts |
+| `gymcare.sh` | Linux launcher |
+| `worker/src/index.js` | API routes, rate limits, chat and day scoring |
+| `worker/src/auth.js` | Firebase ID token verification |
+| `worker/src/store.js` | Firestore REST client |
+| `worker/src/llm.js` | LiteLLM client |
+| `worker/src/memory.js` | Embeddings and memory search |
+| `worker/src/coach.js` | Coach prompt, context builder and fallback score |
+| `worker/test/` | Worker tests |
+| `firebase/` | Firestore rules, indexes, rules tests and web config |
+| `docs/` | Architecture documentation and icons |
+| `.github/` | CI/CD workflow and Dependabot |
 
 ## Licence
 
-Proprietary software, all rights reserved: see [LICENSE](LICENSE). The Poppins fonts and other third-party components keep their own licences.
+Proprietary software, all rights reserved. See [LICENSE](LICENSE). The Poppins fonts and other third-party components keep their own licences.
