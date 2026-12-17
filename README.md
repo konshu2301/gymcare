@@ -80,3 +80,17 @@ GYMCARE_REMOTE=https://your-worker.example.workers.dev npm run desktop
 ```
 
 `Ctrl+Shift+L` signs out and returns to the lock screen. Only one window can be open at a time.
+
+## Sign-in
+
+Sign-in runs in the Electron main process, so the page never sees a token. The app opens Google's sign-in in your browser (OAuth 2.0 loopback with PKCE), then exchanges the result with Firebase Auth. The Worker receives the Firebase ID token as a cookie.
+
+Set these before the first run, in the environment or in `firebase/.env` (git-ignored; start from [`firebase/.env.example`](firebase/.env.example)):
+
+| Variable | Purpose |
+| --- | --- |
+| `CLIENT_ID`, `CLIENT_SECRET` | Your Google OAuth client for a desktop app |
+
+The Firebase web config (including the API key) is read from `firebase/firebase-web-config.json`.
+
+The refresh token is kept only if the operating system has a real keyring, and it is stored encrypted. Without one (for example, Linux with no keyring), you sign in again on each start.
