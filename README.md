@@ -35,3 +35,24 @@ GymCare is not a medical device. Its scores and advice are not a substitute for 
 - The pages ship with the desktop app. Only `/api/*` calls go to the Worker, and the Worker serves no pages.
 - The Worker calls Firestore with the user's own token, so [`firebase/firestore.spark.rules`](firebase/firestore.spark.rules) are the real access control, not just a second check.
 - The model key exists only as a Worker secret. The app never sees it.
+
+## Repository structure
+
+| Path | Purpose |
+| --- | --- |
+| `main.js` | Electron shell: window, local UI server, sign-in handlers, single instance |
+| `preload.cjs` | Allow-listed bridge between the page and Electron (no Node access in the page) |
+| `desktop-auth.js` | Google sign-in (loopback and PKCE) and Firebase token handling |
+| `public/` | The interface (`index.html`), logo and Poppins fonts |
+| `gymcare.sh` | Linux launcher |
+| `worker/src/index.js` | API routes, rate limits, security headers, chat and day scoring |
+| `worker/src/auth.js` | Firebase ID token verification (RS256, WebCrypto) |
+| `worker/src/store.js` | Firestore REST client |
+| `worker/src/llm.js` | LiteLLM client (OpenAI-compatible), model list and context windows |
+| `worker/src/memory.js` | Memory: embeddings and Vectorize search |
+| `worker/src/coach.js` | Coach prompt, context builder and the fallback score |
+| `worker/test/` | Worker tests (memory, family profiles) |
+| `worker/llm-host.sh`, `tunnel.sh`, `rotate-key.sh` | Model host, tunnel and key rotation scripts |
+| `worker/wrangler.toml` | Worker bindings and settings |
+| `firebase/` | Firestore rules, indexes, rules tests and the sign-in config |
+| `.github/` | CI/CD workflow and Dependabot |
