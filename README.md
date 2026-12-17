@@ -112,3 +112,26 @@ Related scripts:
 - `rotate-key.sh` creates a new key, writes it to `~/litellm.yaml` and into the Worker secret, and never prints it. Restart LiteLLM afterwards.
 
 Environment variables for the scripts: `LITELLM_PORT` (4000), `LITELLM_CONFIG` (`~/litellm.yaml`), `LITELLM_BIN`, `OLLAMA_URL`.
+
+## Deploy the Worker
+
+```
+cd worker
+npm ci
+npx wrangler secret put LITELLM_API_KEY     # the key LiteLLM expects
+npx wrangler deploy
+```
+
+`wrangler.toml` already declares what the Worker uses:
+
+- `FIREBASE_PROJECT_ID`: the Firebase project whose tokens are accepted.
+- `CONFIG`: a KV namespace that holds the tunnel address.
+- `AI` and `MEM`: Workers AI and the `gymcare-memory` Vectorize index for memory. Create the index with 768 dimensions (bge-base embeddings) before the first deploy.
+- `RL`: a global per-user rate limit of 120 requests a minute.
+- Observability is on, with full sampling.
+
+Publish the Firestore rules and indexes from `firebase/` to your Firebase project, and add a Firestore TTL policy on `expiresAt` so unsaved chats are deleted.
+
+Pushes to `main` deploy automatically (see Tests and CI).
+
+For local development, copy `worker/.dev.vars.example` to `worker/.dev.vars` and run `npm run dev`.
