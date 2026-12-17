@@ -135,3 +135,23 @@ Publish the Firestore rules and indexes from `firebase/` to your Firebase projec
 Pushes to `main` deploy automatically (see Tests and CI).
 
 For local development, copy `worker/.dev.vars.example` to `worker/.dev.vars` and run `npm run dev`.
+
+## Configuration
+
+Worker settings (variables in `wrangler.toml` or the dashboard; the model key is a secret):
+
+| Name | Default | Purpose |
+| --- | --- | --- |
+| `LITELLM_API_KEY` | none (required) | Secret. Key for the model server |
+| `LITELLM_URL` | none | Fallback model address if KV has none |
+| `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET` | none | Only if the tunnel hostname is behind Cloudflare Access |
+| `SCORE_MODEL`, `TIP_MODEL` | first chat model | Override the models for day scoring and tips |
+| `RATE_LIMIT_PER_MINUTE` | 120 | All API calls, per user |
+| `CHAT_RATE_PER_MINUTE` | 30 | Chat messages, per user |
+| `AI_RATE_PER_MINUTE` | 6 | Tips, scoring and re-indexing, per user |
+| `MAX_MEMBERS` | 8 | Family profiles per account |
+| `MAX_RECORDS_PER_USER` | 10000 | Log entries per profile |
+| `MEM_MAX_VECTORS` | 6000 | Stops adding memory past this size (free Vectorize plan) |
+| `MEM_MIN_SCORE` | 0.4 | Minimum match for a memory to be used |
+
+Request size limits are 64 KB, and 8 MB for chat (which can carry images and file text).
