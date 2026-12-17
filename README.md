@@ -94,3 +94,21 @@ Set these before the first run, in the environment or in `firebase/.env` (git-ig
 The Firebase web config (including the API key) is read from `firebase/firebase-web-config.json`.
 
 The refresh token is kept only if the operating system has a real keyring, and it is stored encrypted. Without one (for example, Linux with no keyring), you sign in again on each start.
+
+## Model host
+
+The model runs on your machine, not in the cloud. `worker/llm-host.sh` starts everything the Worker needs:
+
+```
+cd worker
+./llm-host.sh
+```
+
+It starts Ollama if it is not running, starts LiteLLM on `127.0.0.1:4000`, opens a Cloudflare quick tunnel, and writes the tunnel's address to Workers KV (`litellm_url`). The Worker picks up the new address within about a minute, so the random tunnel URL never needs a redeploy. The first run also creates a LiteLLM key and saves it as the Worker secret. Ctrl+C stops LiteLLM and the tunnel.
+
+Related scripts:
+
+- `tunnel.sh` starts only the tunnel, if LiteLLM is already running. It also creates the KV namespace the first time.
+- `rotate-key.sh` creates a new key, writes it to `~/litellm.yaml` and into the Worker secret, and never prints it. Restart LiteLLM afterwards.
+
+Environment variables for the scripts: `LITELLM_PORT` (4000), `LITELLM_CONFIG` (`~/litellm.yaml`), `LITELLM_BIN`, `OLLAMA_URL`.
