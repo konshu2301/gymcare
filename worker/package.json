@@ -11,6 +11,6 @@
     "lint": "for f in src/*.js; do node --check \"$f\" || exit 1; done"
   },
   "devDependencies": {
-    "wrangler": "^4.0.0"
+    "wrangler": "^4.177.0"
   }
 }
